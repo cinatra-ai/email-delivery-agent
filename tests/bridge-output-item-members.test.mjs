@@ -8,9 +8,10 @@
 // this package's own OAS, in the fleet spelling: a json_schema block with a
 // properties map and a required list naming every member.
 //
-// The flow has no bridge step today: the filing, the read and the send are
-// passthrough calls. The rule below still holds for every bridge output, so a
-// bridge step added later is held to it.
+// The send is the flow's one bridge step (cinatra#4860): a model step that calls
+// email_send once per approved email. Its one output is a plain string; the rule
+// below still holds for every bridge output, so an object output added later is
+// held to it.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -58,9 +59,9 @@ test("every object output of a bridge step declares its item members, all of the
   }
 });
 
-test("the flow has no bridge step, and the send is no bridge step", () => {
-  assert.deepEqual(bridgeSteps().map(([id]) => id), []);
-  // The send step is a passthrough call of the send start; its outputs are the members of that answer, not a model's
-  // structured output (tests/send-follows-the-publish-decision.test.mjs holds them).
-  assert.ok(!String(components.send?.url).endsWith(BRIDGE_PATH), "the send step targets the LLM bridge");
+test("the send is the flow's one bridge step, and its one output is a string nothing reads as a result", () => {
+  assert.deepEqual(bridgeSteps().map(([id]) => id), ["send"]);
+  assert.deepEqual(components.send.outputs.map((o) => [o.title, o.type]), [["answer", "string"]]);
+  // No edge takes the model's answer anywhere: the closing statement counts from the host's record.
+  assert.deepEqual(oas.data_flow_connections.filter((e) => e.source_node?.$component_ref === "send"), []);
 });

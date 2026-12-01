@@ -159,9 +159,14 @@ const DIFFERENCES = [
     why: "The send is the publishing step and cannot be nested; the outreach carries it to its top level unchanged.",
     apply: omitStep("send"),
   },
-  ...["sendStatus", "sentCount", "sendErrorMessage", "alreadySentCount", "inDoubtCount"].map((output) => ({
+  {
+    name: "omit-step read_items_used",
+    why: "The host read answers for the publishing step of the run's own flow; it follows the carried send at the outreach's top level.",
+    apply: omitStep("read_items_used"),
+  },
+  ...["sendItems", "decisionUsedWhole"].map((output) => ({
     name: `omit-output end ${output}`,
-    why: "The send's answer is the carried send's, not the copy's; the copy ends once the send is prepared.",
+    why: "The host's answer after the send belongs with the carried send, not with the copy; the copy ends once the send is prepared.",
     apply: omitEndOutput(output),
   })),
   {
@@ -220,7 +225,9 @@ function dangling(flow) {
     if (step.component_type === "ApiNode" || step.component_type === "OutputMessageNode") {
       const text = JSON.stringify(step.data ?? step.message ?? "");
       const used = new Set([...text.matchAll(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]));
-      for (const name of used) if (name !== "CINATRA_BASE_URL" && !inputs.has(name)) found.push(`${step.id} renders ${name}, which is no input of it`);
+      // A name the template binds itself (a loop variable or a set block) is no input.
+      const bound = new Set([...text.matchAll(/\{%-?\s*(?:for|set)\s+([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]));
+      for (const name of used) if (name !== "CINATRA_BASE_URL" && !bound.has(name) && !inputs.has(name)) found.push(`${step.id} renders ${name}, which is no input of it`);
     }
   }
   for (const edge of flow.data_flow_connections) {
@@ -329,7 +336,7 @@ test("the copy's end hands on what the read step resolved, and the carried send 
   }
   const sendInputs = carried.inputs.map((i) => i.title).sort();
   const fromCopy = resolved;
-  const fromParent = ["agent_run_id", "approvedDraftBundleRef", "campaignId", "confirmedRecipientsRef", "senderEmail"];
+  const fromParent = ["senderEmail"];
   assert.deepStrictEqual(sendInputs, [...fromCopy, ...fromParent].sort(), "the carried send takes an input that neither the copy nor the outreach supplies");
 });
 
@@ -364,6 +371,6 @@ test("the start's metadata names only the copy's own inputs", () => {
 });
 
 test("the named differences are the whole list, each with a reason", () => {
-  assert.equal(DIFFERENCES.length, 17);
+  assert.equal(DIFFERENCES.length, 15);
   for (const difference of DIFFERENCES) assert.ok(difference.why.trim().length > 0, difference.name);
 });

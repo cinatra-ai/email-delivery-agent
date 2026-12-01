@@ -1,17 +1,16 @@
 # Email Delivery Agent
 
-The final send step of an outreach campaign. Connect your Gmail account in workspace settings and install this agent from the marketplace, then invoke it (directly, or from the Email Outreach Agent, which embeds the preparing steps and keeps the send, the publishing step, at its top level) with an approved draft bundle, a confirmed recipient list, a campaign ID, and the sender email address. After you decide on the send on the application's publish card, the agent starts the send with exactly the values the card showed (another case of an address refuses the send) and returns the send's answer: its status, the counts of messages sent, skipped and in doubt and, on a failure, the reason. All sends route through the platform send pipeline; when dev-mode redirect is configured, outgoing messages are redirected to the override recipient instead of the real addressees.
+The final send step of an outreach campaign. Connect your Gmail account in workspace settings and install this agent from the marketplace, then invoke it (directly, or from the Email Outreach Agent, which embeds the preparing steps and keeps the send, the publishing step, at its top level) with an approved draft bundle, a confirmed recipient list, a campaign ID, and the sender email address. After you decide on the publish card, a model step hands each approved email once to the email connector's `email_send` by its ids; the host fills address, subject and text from the card. The agent then reports, from the host's record, how many emails were handed to the mail connector and how many were not sent. Handed over is not delivered. A decline ends the run before anything is sent.
 
 ## Works with
 
-- Gmail — connect via the Gmail integration in workspace settings (OAuth; the sender address must be a mailbox the connected account is authorised to send from)
-- A Cinatra host that serves `email_outreach_send_initial_start` to a publishing step on its passthrough road and reads the approved list from the released decision; on an older host the send is refused and no email goes out
+- The Email Connector (`@cinatra-ai/email-connector`), a version whose `email_send` fills each bound value from the Recipients line that carries the email's artifact id
+- A Cinatra host that fills and holds `email_send` calls for a released publish decision item by item and serves `run_decision_items_used` on its passthrough road; on an older host the calls or the report are refused and the run fails
 
 ## Capabilities
 
 - Send an approved outreach campaign through your connected email provider, after you decide on the send on the application's publish card, which shows the sending mailbox, the recipients with the subject of each email, the emails and the call to action; the card shows the real addressees, not the dev-mode override recipient that gets the mail
 - Ask only for the sender email address, its one required input, drawn with the Email Outreach Agent's sender picker when that agent is installed; the campaign ID, the approved draft bundle reference, the confirmed recipients reference and the values the publish card shows (the recipients, the email bodies and the call to action) are handed in by the orchestrating agent
-- Start the send without a model step: its arguments are the run's own values, including the approved email bodies the card showed
-- End with one plain sentence on how many messages went out or, on a failure, what stopped the send
-- Route every message through the workspace send pipeline, which applies the dev-mode redirect at the bridge layer when configured
-- Hand the calling orchestrator the send's status, its counts and the reason of a failure
+- Send through one model step that is given only the two ids of each approved email and calls `email_send` once for each; it never sees a body
+- End with plain sentences on how many emails were handed to the mail connector and how many were not sent, counted from the host's record
+- Hand the calling orchestrator each approved email with whether it was handed over, and whether the approved send was used as a whole

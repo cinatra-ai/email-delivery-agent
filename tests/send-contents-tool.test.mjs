@@ -33,6 +33,7 @@ import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+const oas = JSON.parse(readFileSync(join(root, "cinatra", "oas.json"), "utf8"));
 const MODULE_PATH = "./cinatra/tools/send-contents.mjs";
 const { extensionTool } = await import(new URL(`../${MODULE_PATH.slice(2)}`, import.meta.url));
 
@@ -171,8 +172,8 @@ test("the card's recipients and bodies are exactly the drafts the send mails, fr
   assert.deepEqual(p.reads.sort(), [BUNDLE_REF, LIST_REF].sort(), "the step reads the two references the send start reads");
   assert.deepEqual(answer, {
     recipients: [
-      { name: "Ada Lovelace", email: "ada@example.com", company: "Example One", subject: "One" },
-      { name: "Ben Hill", email: "ben@example.com", company: "Example Two", subject: "Two" },
+      { artifactId: BODIES[0].artifactId, name: "Ada Lovelace", email: "ada@example.com", company: "Example One", subject: "One" },
+      { artifactId: BODIES[1].artifactId, name: "Ben Hill", email: "ben@example.com", company: "Example Two", subject: "Two" },
     ],
     emailBodies: [
       { ...BODIES[0], contactId: "c-1", recipientEmail: "ada@example.com", subject: "One" },
@@ -189,6 +190,26 @@ test("the card's recipients and bodies are exactly the drafts the send mails, fr
 });
 
 // ---- the address and the subject of each email ----
+
+// cinatra#4860: the host fills each email_send call's address and subject from the Recipients line whose artifactId is
+// the call's item, so every line names the artifact id of the mail body at its own position.
+test("each Recipients line carries the artifact id of the mail body at the same position, and the two lists have one length and order", async () => {
+  for (const input of [fullInput()]) {
+    const answer = await call(input);
+    assert.equal(answer.recipients.length, answer.emailBodies.length);
+    assert.deepEqual(answer.recipients.map((r) => r.artifactId), answer.emailBodies.map((b) => b.artifactId));
+    assert.equal(new Set(answer.recipients.map((r) => r.artifactId)).size, answer.recipients.length, "two lines name one mail body");
+    for (const line of answer.recipients) assert.deepEqual(Object.keys(line), ["artifactId", "name", "email", "company", "subject"]);
+  }
+});
+
+test("the Recipients item schema declares artifactId on both sides of the edge into the send", () => {
+  const steps = oas.$referenced_components;
+  for (const list of [steps.resolve_send.outputs, steps.send.inputs]) {
+    const recipients = list.find((entry) => entry.title === "recipients");
+    assert.deepEqual(recipients.json_schema.items.properties.artifactId, { type: "string" });
+  }
+});
 
 test("each approved body carries the address and the subject that the card's Recipients row shows for the same draft", async () => {
   const answer = await call(fullInput());

@@ -89,7 +89,8 @@ test("S4 the edge list puts the filing step directly before the read step in fro
     "start -> file_recipients",
     "file_recipients -> resolve_send",
     "resolve_send -> send",
-    "send -> delivery_summary",
+    "send -> read_items_used",
+    "read_items_used -> delivery_summary",
     "delivery_summary -> end",
   ]);
   assert.deepEqual(into("file_recipients"), ["start"]);

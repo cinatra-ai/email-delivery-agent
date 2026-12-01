@@ -14,23 +14,25 @@
 //
 //   1. The send step is the flow's one publishing step, a top-level node, and
 //      the flow draws no confirmation of its own: no step waits for a person,
-//      no root screen is listed, the send step asks for no approval of its
-//      own, and its confirmations list names only the host's publish decision.
+//      no root screen is listed and the send step asks for no approval of its
+//      own.
 //   2. The send step is reached only along the one path start, filing, read,
-//      send; nothing branches; after the send the run ends through the closing
-//      statement. No step of the flow is a model step: every step in front of
-//      the send is a model-free passthrough call, so a run reaches the publish
-//      card without handing a record of the campaign to a model.
-//   3. The send step is a model-free passthrough call of the send start. Its
-//      arguments are templates over its own inputs, each fed by a data edge
-//      from the start node or the read step, so the send mails with the values
-//      the publish card showed; the request carries no list, the host reads
-//      it from the released decision.
+//      send; nothing branches; after the send the host read and then the
+//      closing statement run. The send is the flow's one model step: every
+//      step in front of it is a model-free passthrough call, so a run reaches
+//      the publish card without handing a record of the campaign to a model.
+//   3. The send step is a model step on the model bridge (cinatra#4860) that
+//      declares email_send as its one tool and calls it once per approved
+//      email with the email's two ids. The model is given those two ids of
+//      each approved email and nothing else; the host fills the address, the
+//      subject and the text of each call from the released decision. The step
+//      after it is a fixed passthrough call of the host's
+//      run_decision_items_used with the send step's id.
 //      The suite reads the tool names every step's call data carries against
 //      explicit lists: a name that is not on a list fails, so a tool added to
-//      any step turns the suite red until the list names it. Only the send
-//      step names the send start, the manifest consumes exactly that
-//      primitive, and no step declares a model tool list.
+//      any step turns the suite red until the list names it. No step names the
+//      former send start, and the manifest consumes exactly the two primitives
+//      the flow calls.
 //
 // Each test names the change that turns it red.
 //
@@ -74,7 +76,10 @@ const FILING = "file_recipients";
 const READ = "resolve_send";
 const SEND = "send";
 const SUMMARY = "delivery_summary";
-const SEND_TOOL = "email_outreach_send_initial_start";
+const USED = "read_items_used";
+const SEND_TOOL = "email_send";
+const HOST_READ = "run_decision_items_used";
+const FORMER_SEND_TOOLS = ["email_outreach_send_initial_start", "email_outreach_send_initial_status", "email_outreach_send_initial_cancel"];
 
 const into = (id) => edges.filter((e) => e.to === id);
 const outOf = (id) => edges.filter((e) => e.from === id);
@@ -111,13 +116,15 @@ test("the flow is one flat graph whose steps are the ones this suite names", () 
     [],
     "the flow nests a flow, which this suite does not read",
   );
-  assert.deepEqual([...nodeIds].sort(), ["delivery_summary", "end", FILING, READ, SEND, "start"].sort());
+  assert.deepEqual([...nodeIds].sort(), ["delivery_summary", "end", FILING, READ, SEND, USED, "start"].sort());
   assert.equal(steps[FILING].component_type, "ApiNode");
   assert.equal(steps[READ].component_type, "ApiNode");
   assert.match(steps[READ].url, /\/api\/agents\/passthrough$/);
   assert.equal(steps[SEND].component_type, "ApiNode");
   assert.equal(steps[SUMMARY].component_type, "OutputMessageNode");
-  assert.match(steps[SEND].url, /\/api\/agents\/passthrough$/);
+  assert.equal(steps[SEND].url, "{{CINATRA_BASE_URL}}/api/llm-bridge");
+  assert.equal(steps[USED].component_type, "ApiNode");
+  assert.match(steps[USED].url, /\/api\/agents\/passthrough$/);
   assert.match(steps[FILING].url, /\/api\/agents\/passthrough$/);
 });
 
@@ -141,6 +148,8 @@ test("the send step is the flow's one publishing step, a top-level node (red: pu
   assert.equal(steps[FILING].metadata.cinatra.publishes, false);
   assert.equal(steps[READ].metadata.cinatra.publishes, false);
   assert.equal(steps[READ].metadata.cinatra.riskClass, "read_only");
+  assert.equal(steps[USED].metadata.cinatra.publishes, false);
+  assert.equal(steps[USED].metadata.cinatra.riskClass, "read_only");
 });
 
 test("the flow draws no confirmation of its own (red: a step that waits for a person, a root screen, an approval on the send, or a gate renderer)", () => {
@@ -157,62 +166,61 @@ test("the flow draws no confirmation of its own (red: a step that waits for a pe
   assert.deepEqual(holders(oas, "requiresApproval").filter((c) => c.requiresApproval !== false), []);
 });
 
-test("the send step's confirmations list names the publish decision for the send start and nothing else (red: a gate renderer, any other key, another tool)", () => {
-  // The host does not read this list (it holds the step by its publishes flag
-  // and its decision row); the list says, for this suite, which decision the
-  // send start waits for. The former `arguments` key pointed into the answer of
-  // the flow's own confirmation step, which no longer exists; it never bound
-  // the arguments of a publishing step. The next test states what binds them.
-  assert.deepEqual(steps[SEND].metadata.cinatra.confirmations, [{ tool: SEND_TOOL, decision: "publish" }]);
-  assert.equal(steps[SEND].data.tool, SEND_TOOL, "the send step does not call the tool its decision covers");
-  const elsewhere = holders(oas, "confirmations").filter((c) => c !== steps[SEND].metadata.cinatra);
-  assert.deepEqual(elsewhere, [], "another component declares confirmations");
+test("the send step declares no confirmations list of its own, as the fleet's publishing model steps (red: a confirmations key anywhere)", () => {
+  // The host does not read such a list: it holds the step by its publishes flag and its decision row, and it holds
+  // each email_send call by the connector's own outward declaration.
+  assert.deepEqual(holders(oas, "confirmations"), [], "a component declares confirmations");
 });
 
-// What binds the send start's arguments. The host holds a publishing step
-// until its decision is released, and the passthrough road serves the send
-// start only to a listed publishing step whose decision is released (cinatra
-// src/app/api/agents/passthrough/route.ts with publishingStepCallReleased,
-// cinatra#3089). The send step is that road's call: its `data` is the request
-// body, `tool` names the send start, and each argument in `input` is a template
-// over one of the step's own inputs, which a data edge feeds from the start
-// node or the read step. No model writes an argument: the arguments the send
-// start mails with are the values the publish card showed.
-const SEND_ARGUMENTS = {
-  approvedDraftBundleRef: { input: "approvedDraftBundleRef", template: "{{ approvedDraftBundleRef }}", from: "start.approvedDraftBundleRef" },
-  campaignId: { input: "campaignId", template: "{{ campaignId }}", from: "start.campaignId" },
-  confirmedRecipientsRef: { input: "confirmedRecipientsRef", template: "{{ confirmedRecipientsRef }}", from: "start.confirmedRecipientsRef" },
-  senderEmail: { input: "senderEmail", template: "{{ senderEmail }}", from: "start.senderEmail" },
-};
-const LEADING_COMMENT = /^\{#[\s\S]*?#\}/;
+// What the model of the send step is given. The application copies every input of a publishing step into the publish
+// decision, so the step takes the four values the card shows. The model reads only the step's `user` text, and that
+// text prints two members of each entry of emailBodies and nothing else; the other inputs are named once in a block
+// that prints nothing, so the flow service counts them as inputs of the step.
 const dataEdgesInto = (step, input) =>
   (oas.data_flow_connections ?? []).filter((e) => refOf(e.destination_node) === step && e.destination_input === input);
+const SEND_INPUTS = {
+  senderEmail: "start.senderEmail",
+  recipients: "resolve_send.recipients",
+  emailBodies: "resolve_send.emailBodies",
+  callToAction: "resolve_send.callToAction",
+};
+/** What the user text prints, comments and blocks that print nothing left out. */
+const printed = (text) => [...text.replace(/\{#[\s\S]*?#\}/g, "").matchAll(/\{\{\s*([\s\S]*?)\s*\}\}/g)].map((m) => m[1]);
 
-test("the send start's arguments are the flow's own values: the send step is a model-free passthrough call, and each argument is one input fed from the start node or the read step (red: a model step, another tool, an argument added, removed, renamed or written another way)", () => {
+test("the send step is a model step on the model bridge whose model is given only the two ids of each approved email (red: a passthrough send, another input printed, a body wired in)", () => {
   const send = steps[SEND];
   assert.equal(send.component_type, "ApiNode");
-  assert.equal(send.url, "{{CINATRA_BASE_URL}}/api/agents/passthrough", "the send is not a passthrough call");
   assert.equal(send.http_method, "POST");
-  assert.deepEqual(Object.keys(send.data).sort(), ["agent_run_id", "input", "tool"], "the send's call data carries a key the passthrough road does not read, or a model text");
-  assert.equal(send.data.tool, SEND_TOOL);
-  assert.equal(send.data.agent_run_id, "{{ agent_run_id }}");
-  assert.equal(dataEdgesInto(SEND, "agent_run_id").map((e) => `${refOf(e.source_node)}.${e.source_output}`).join(), "start.agent_run_id");
-  assert.deepEqual(Object.keys(send.data.input).sort(), Object.keys(SEND_ARGUMENTS).sort());
-  for (const [argument, { input, template, from }] of Object.entries(SEND_ARGUMENTS)) {
-    const value = send.data.input[argument];
-    assert.equal(typeof value, "string", `${argument} is not one template`);
-    assert.equal(value.replace(LEADING_COMMENT, ""), template, `${argument} is not rendered from the input ${input} alone`);
-    assert.ok((send.inputs ?? []).some((entry) => entry.title === input), `the send step declares no input ${input}`);
-    const feeds = dataEdgesInto(SEND, input).map((e) => `${refOf(e.source_node)}.${e.source_output}`);
-    assert.deepEqual(feeds, [from], `the send step's ${input} is not fed by ${from} alone`);
+  assert.deepEqual(Object.keys(send.data).sort(), ["agent_id", "cinatra_llm", "system", "user"]);
+  assert.deepEqual(send.inputs.map((entry) => entry.title), Object.keys(SEND_INPUTS));
+  for (const [input, from] of Object.entries(SEND_INPUTS)) {
+    assert.deepEqual(dataEdgesInto(SEND, input).map((e) => `${refOf(e.source_node)}.${e.source_output}`), [from], input);
   }
+  assert.deepEqual(printed(send.data.user), ["b['artifactId'] | tojson", "b['representationRevisionId'] | tojson"]);
+  assert.match(send.data.user, /\{% for b in emailBodies %\}/);
+  // Each of the other inputs is named only in the block that prints nothing.
+  const silent = send.data.user.match(/\{% if senderEmail is defined and recipients is defined and callToAction is defined %\}\{% endif %\}/g);
+  assert.equal(silent?.length, 1);
+  assert.equal(printed(send.data.system).length, 0, "the system text prints a value");
+  // The entries carry no body: the read step hands the ids, the contact, the address and the subject, never a text.
+  const members = Object.keys(steps[READ].outputs.find((o) => o.title === "emailBodies").json_schema.items.properties);
+  assert.deepEqual(members, ["artifactId", "representationRevisionId", "contactId", "recipientEmail", "subject"]);
   for (const key of ["arguments", "boundArguments", "expectedArgs", "argsDigest", "toolArgs"]) {
     assert.deepEqual(holders(oas, key), [], `a component declares ${key}, which the host does not read`);
   }
 });
 
+test("the send step's text asks for one call per approved email with only its two ids, no retry and no value of its own", () => {
+  const system = steps[SEND].data.system;
+  assert.match(system, /For EACH line of the list, in the order given, call `email_send` exactly once with only the two members of that line/);
+  assert.match(system, /Never pass a recipient, a subject, a body or any other argument/);
+  assert.match(system, /Never call `email_send` twice for one line/);
+  assert.match(system, /When a call is refused or fails, do not retry it: go on with the next line/);
+  assert.match(system, /You may call exactly one tool: `email_send`/);
+});
+
 test("the approved list reaches the decision in the strict form: the list the read step resolved, with no default, and the request carries none (red: approvedBodies passed again, or the list given a default)", () => {
-  assert.equal(Object.hasOwn(steps[SEND].data.input, "approvedBodies"), false);
+  assert.equal(JSON.stringify(steps[SEND].data).includes("approvedBodies"), false);
   assert.deepEqual(dataEdgesInto(SEND, "emailBodies").map((e) => `${refOf(e.source_node)}.${e.source_output}`), ["resolve_send.emailBodies"]);
   const input = (steps[SEND].inputs ?? []).find((entry) => entry.title === "emailBodies");
   assert.equal(Object.hasOwn(input, "default"), false, "the send step's bodies have a default, so the step can start without the read step's list");
@@ -220,19 +228,18 @@ test("the approved list reaches the decision in the strict form: the list the re
   assert.equal(input.json_schema.maxItems, 50);
 });
 
-test("the send step's outputs are the members of the send start's answer, each with a default (red: an output the answer does not carry, or one without a default)", () => {
-  // The send start answers { operationId, kind, status, startedAt, completedAt, sentCount, errorMessage } and, in its
-  // strict form, alreadySentCount and inDoubtCount; the road hands each declared output from the member of the same
-  // name, and a member the answer lacks takes the output's default.
-  const declared = (steps[SEND].outputs ?? []).map(({ title, type, default: fallback }) => ({ title, type, default: fallback }));
-  assert.deepEqual(declared, [
-    { title: "status", type: "string", default: "" },
-    { title: "sentCount", type: "integer", default: 0 },
-    { title: "operationId", type: "string", default: "" },
-    { title: "errorMessage", type: "string", default: "" },
-    { title: "alreadySentCount", type: "integer", default: 0 },
-    { title: "inDoubtCount", type: "integer", default: 0 },
-  ]);
+test("the send step's one output is the model's neutral line, which nothing reads (red: a result output on the send)", () => {
+  assert.deepEqual(steps[SEND].outputs.map(({ title, type }) => ({ title, type })), [{ title: "answer", type: "string" }]);
+});
+
+test("the step after the send calls the host's run_decision_items_used with the send step's id, fixed (red: another tool, another step id, a templated id)", () => {
+  const used = steps[USED];
+  assert.deepEqual(used.data, { tool: HOST_READ, input: { stepId: SEND }, agent_run_id: "{{ agent_run_id }}" });
+  assert.equal(used.data.input.stepId, steps[SEND].id);
+  assert.deepEqual(dataEdgesInto(USED, "agent_run_id").map((e) => `${refOf(e.source_node)}.${e.source_output}`), ["start.agent_run_id"]);
+  assert.deepEqual(used.inputs.map((i) => i.title), ["agent_run_id"]);
+  assert.deepEqual(used.outputs.map((o) => [o.title, o.type]), [["decisionUsedWhole", "boolean"], ["items", "array"]]);
+  assert.deepEqual(Object.keys(used.outputs[1].json_schema.items.properties), ["artifactId", "representationRevisionId", "used", "usedAt"]);
 });
 
 test("the send step is reached only along start, filing, read (red: an edge into the send, the read or the filing from any other step)", () => {
@@ -255,8 +262,9 @@ test("nothing branches and every step has one way out (red: a second edge out of
   assert.deepEqual(branching.map(([id]) => id), [], "a step of the flow branches");
 });
 
-test("after the send the run ends through the closing statement (red: an edge from the send to anything else)", () => {
-  assert.deepEqual(outOf(SEND).map((e) => e.to), [SUMMARY]);
+test("after the send the run reads the host's record and ends through the closing statement (red: an edge from the send to anything else)", () => {
+  assert.deepEqual(outOf(SEND).map((e) => e.to), [USED]);
+  assert.deepEqual(outOf(USED).map((e) => e.to), [SUMMARY]);
   assert.deepEqual(outOf(SUMMARY).map((e) => e.to), ["end"]);
 });
 
@@ -285,9 +293,7 @@ function namesIn(step) {
   return [...names].sort();
 }
 
-// The send step calls the send start and names no other tool. The passthrough
-// road serves the send start only to a listed publishing step whose decision is
-// released, and the send step is the flow's one publishing step.
+// The send step names email_send and no other tool.
 const SEND_STEP_TOOLS = [SEND_TOOL];
 
 // What every other step of the flow names today. A tool-shaped name added to
@@ -298,24 +304,31 @@ const SEND_STEP_TOOLS = [SEND_TOOL];
 const OTHER_STEP_NAMES = {
   [FILING]: ["extension_tool", "recipient_records"],
   [READ]: ["extension_tool", "send_contents"],
+  [USED]: [HOST_READ],
 };
 
-test("the send step names the send start and no other tool (red: any other snake_case name or name( call in the send step's call data)", () => {
+test("the send step names email_send and no other tool (red: any other snake_case name or name( call in the send step's call data)", () => {
   assert.deepEqual(namesIn(steps[SEND]), SEND_STEP_TOOLS);
 });
 
-test("the send start is the one primitive the manifest consumes (red: a primitive consumed and not called, or called and not consumed)", () => {
+test("the manifest consumes exactly email_send and run_decision_items_used, and declares the email connector (red: a primitive consumed and not called, or the former send start)", () => {
   const consumed = (pkg.cinatra.consumes ?? []).map((c) => c.primitive).sort();
-  assert.deepEqual(consumed, SEND_STEP_TOOLS);
+  assert.deepEqual(consumed, [SEND_TOOL, HOST_READ].sort());
+  const connector = pkg.cinatra.dependencies.filter((d) => d.kind === "connector");
+  assert.deepEqual(connector.map((d) => [d.packageName, d.edgeType, d.requirement]), [["@cinatra-ai/email-connector", "runtime", "required"]]);
+});
+
+test("no step of the flow names the former send start (red: the send start, its status or its cancel anywhere in the flow)", () => {
+  const text = JSON.stringify(oas);
+  for (const name of FORMER_SEND_TOOLS) assert.ok(!text.includes(name), `the flow names ${name}`);
 });
 
 test("every other step names the tools this suite lists for it and no other (red: a new tool-shaped name in a step's call data, a send tool on a step before the send, or a step added or removed)", () => {
   const others = Object.entries(steps).filter(([id, c]) => c.component_type === "ApiNode" && id !== SEND);
   assert.deepEqual(others.map(([id]) => id).sort(), Object.keys(OTHER_STEP_NAMES).sort());
   for (const [id, step] of others) assert.deepEqual(namesIn(step), OTHER_STEP_NAMES[id], id);
-  const sendTools = ["email_outreach_send_initial_start", "email_outreach_send_initial_status", "email_outreach_send_initial_cancel"];
   for (const [id, step] of others) {
-    for (const name of sendTools) assert.ok(!namesIn(step).includes(name), `${id} names ${name}`);
+    for (const name of [...FORMER_SEND_TOOLS, SEND_TOOL]) assert.ok(!namesIn(step).includes(name), `${id} names ${name}`);
   }
 });
 
@@ -350,24 +363,21 @@ test("the copy of the host's declaration reader reads the cases its rule names",
 });
 
 // The host reads `metadata.cinatra.tools` on a model-bridge step only and
-// refuses the key on any other step. The flow has no model step: the filing,
-// the read and the send are passthrough calls, so no step of the flow carries
-// the key, and no record of the campaign is handed to a model on the way to
-// the send.
-test("no step declares a tool list, and no step of the flow is a model step (red: a `tools` key on any step, or a model step anywhere in the flow)", () => {
+// refuses the key on any other step. The send is the flow's one model step and
+// declares email_send alone; the filing and the read in front of it are
+// passthrough calls, so no record of the campaign is handed to a model on the
+// way to the publish card.
+test("the send is the one model step and declares email_send alone; no other step declares a tool list (red: a `tools` key elsewhere, another tool, or another model step)", () => {
   const withKey = Object.entries(steps)
     .filter(([, c]) => Object.hasOwn(c.metadata?.cinatra ?? {}, "tools"))
     .map(([id]) => id);
-  assert.deepEqual(withKey, []);
+  assert.deepEqual(withKey, [SEND]);
+  assert.deepEqual(readDeclaration(steps[SEND]), { kind: "declared", tools: [SEND_TOOL] });
   const modelSteps = Object.entries(steps)
     .filter(([, c]) => /\/api\/llm-bridge\b/.test(String(c.url ?? "")))
     .map(([id]) => id);
-  assert.deepEqual(modelSteps, [], "a step of the flow calls the model bridge");
-  for (const key of ["system", "user", "cinatra_llm", "max_steps"]) {
-    assert.deepEqual(holders(steps, key).map((c) => Object.keys(c)), [], `a step carries a model's ${key}`);
-  }
-  // Every ApiNode in front of the send is a passthrough call.
-  for (const id of [FILING, READ]) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
+  assert.deepEqual(modelSteps, [SEND]);
+  for (const id of [FILING, READ, USED]) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
   assert.equal(Object.values(steps).filter((c) => c.id === SEND).length, 1, "two steps share the send step's id");
 });
 
@@ -382,11 +392,11 @@ test("the former summary step is gone with everything only it used (red: a node,
     assert.doesNotMatch(e.name, /prepare/, `the edge ${e.name} is named after the prepare step`);
   }
   const text = JSON.stringify(oas);
-  for (const gone of ["email_outreach_send_initial_preview", "objects_get", "contentDigest", "scheduledAt", "/api/llm-bridge"]) {
+  for (const gone of ["email_outreach_send_initial_preview", "objects_get", "contentDigest", "scheduledAt"]) {
     assert.ok(!text.includes(gone), `the flow still names ${gone}`);
   }
   assert.doesNotMatch(oas.description, /prepare step|content digest/i, "the flow's description still names the summary step");
-  // The flow-level model preference served that step alone; with no model step left the run needs no model
-  // provider, so the flow declares none.
+  // The flow-level model preference served that step alone; the send step names its own model preference, so the
+  // flow declares none.
   assert.equal(Object.hasOwn(oas.metadata?.cinatra ?? {}, "llm"), false, "the flow still declares a model provider");
 });
