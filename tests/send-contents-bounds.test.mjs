@@ -107,6 +107,26 @@ test("200 supplied bodies are refused with no read at all, of an artifact or of 
   assert.equal(p.reads.objects.length, 0);
 });
 
+test("a standalone run, with every hidden input at its default, is refused by the read step with a plain reason and reads nothing", async () => {
+  // The flow gives emailBodies the default [] (the step renders it with tojson) and the two references the default "".
+  const bodiesDefault = oas.inputs.find((input) => input.title === "emailBodies").default;
+  assert.deepEqual(bodiesDefault, []);
+  const refsDefault = oas.inputs.find((input) => input.title === "approvedDraftBundleRef").default;
+  assert.equal(refsDefault, "");
+  const p = ports({ drafts: range(2).map((i) => draftOf(i)) });
+  await refused(
+    extensionTool({
+      input: { recipientsRef: refsDefault, draftBundleRef: refsDefault, emailBodies: JSON.stringify(bodiesDefault), callToAction: CTA },
+      ports: p,
+    }),
+    /names no approved draft bundle or no confirmed recipient list, so there is nothing to send/,
+  );
+  // With the two references handed in and only the bodies left at their default, the step still refuses, before any read.
+  await refused(run(bodiesDefault, p), /hands in no email bodies/);
+  assert.equal(p.reads.objects.length, 0);
+  assert.equal(p.reads.artifacts.length, 0);
+});
+
 test("a confirmed recipient list of more than 50 rows is refused with no read of any artifact", async () => {
   const drafts = range(3).map((i) => draftOf(i));
   const rows = range(120).map((i) => ({ contactId: `k-${i}`, name: `Person ${i}`, email: `p${i}@example.com` }));

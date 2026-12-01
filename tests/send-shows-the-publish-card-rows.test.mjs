@@ -175,11 +175,15 @@ test("the card's rows and the send's references trace to one source (red: a row 
   }
 });
 
-test("no input the card shows has a default, so a run without it does not start and never reaches the card (red: an empty default on a card value)", () => {
+test("no input a person types has a default, and the bodies' only default is the empty list, so a run without them never reaches the card (red: an empty default on a card value, or a non-empty default on the bodies)", () => {
   for (const owner of [oas, refs.start]) {
-    for (const name of ["senderEmail", "emailBodies", "callToAction"]) {
+    for (const name of ["senderEmail", "callToAction"]) {
       assert.equal(Object.hasOwn(inputOf(owner, name), "default"), false, `${name} has a default`);
     }
+    // The bodies are hidden and come from the parent flow. A hidden input without a default is refused by the host's
+    // check for a hidden input with no default, so the flow and its start step both declare the empty list; the read step then
+    // refuses a run that hands in no bodies, before the card.
+    assert.deepEqual(inputOf(owner, "emailBodies").default, [], "the bodies' default is not the empty list");
   }
   for (const name of ROW_INPUTS) {
     assert.equal(Object.hasOwn(inputOf(refs[SEND], name), "default"), false, `the send step's ${name} has a default`);
@@ -190,7 +194,7 @@ test("no input the card shows has a default, so a run without it does not start 
     assert.equal(Object.hasOwn(output, "default"), false, `the read step's ${name} has a default`);
   }
   for (const name of ["emailBodies", "callToAction"]) assert.equal(Object.hasOwn(inputOf(refs[READ], name), "default"), false, `the read step's ${name} has a default`);
-  // The run form requires the values a person types; the bodies come from the parent, hidden, and have no default.
+  // The run form requires the values a person types; the bodies come from the parent and are hidden.
   const { required, hidden } = refs.start.metadata.cinatra;
   assert.deepEqual([...required].sort(), ["callToAction", "senderEmail"]);
   assert.ok(hidden.includes("emailBodies"));
