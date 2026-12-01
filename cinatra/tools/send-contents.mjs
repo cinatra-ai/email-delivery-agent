@@ -385,7 +385,7 @@ export async function extensionTool({ input, ports }) {
       );
     }
     const row = rowOf(entry.draft, rows, entry.address);
-    recipients.push({ name: nameOf(entry.draft, row), email: entry.address, company: companyOf(row), subject: entry.subject });
+    recipients.push({ artifactId, name: nameOf(entry.draft, row), email: entry.address, company: companyOf(row), subject: entry.subject });
     emailBodies.push({
       artifactId,
       representationRevisionId,

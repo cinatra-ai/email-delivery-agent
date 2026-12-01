@@ -22,14 +22,16 @@
 // that the card shows what the send mails, and that the send's texts still say
 // what the flow does.
 //
-// What the card shows and what the send mails come from one source. The send
-// start reads two references, the approved draft bundle and the confirmed
-// recipient list, and mails the bundle's drafts. The read step in front of the
-// send reads the same two references, from the same start inputs, and resolves
-// them into the recipients the send mails and the body revisions of the drafts
-// it mails (each one compared with its draft). The Recipients and Emails rows
-// take their values from that step only; the From row is the sender the send
-// start takes. No value the card shows has an empty default: a run without it
+// What the card shows and what the send mails come from one source
+// (cinatra#4860). The read step in front of the send reads the approved draft
+// bundle and the confirmed recipient list and resolves them into the recipients
+// and the body revisions of the drafts the send mails (each one compared with
+// its draft). The Recipients and Emails rows take their values from that step
+// only, and the host fills each email_send call of the send step from those two
+// rows of the released decision: the item from the Emails row, the address and
+// the subject from the Recipients line that names the item's artifact id, the
+// text from the item's revision. The From row is the run's sender, from the
+// start node. No value the card shows has an empty default: a run without it
 // does not start, and a run whose bodies are not the drafts' bodies ends at the
 // read step, so no run reaches an empty or a different card.
 
@@ -43,16 +45,13 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const oas = JSON.parse(readFileSync(join(root, "cinatra", "oas.json"), "utf8"));
 const refs = oas.$referenced_components ?? {};
 
-const SEND_TOOL = "email_outreach_send_initial_start";
 const PREVIEW_TOOL = "email_outreach_send_initial_preview";
 const SEND = "send";
 const READ = "resolve_send";
 const READ_TOOL = "send_contents";
-// The send start's arguments. The list the Emails row shows is no argument: the host reads it from the released decision.
-const ARGUMENTS = ["approvedDraftBundleRef", "campaignId", "confirmedRecipientsRef", "senderEmail"];
 const ROW_INPUTS = ["senderEmail", "recipients", "emailBodies", "callToAction"];
-// The card's own inputs, which only the card and the decision read (senderEmail is also an argument of the send).
-const CARD_INPUTS = ["recipients", "callToAction", "emailBodies"];
+// The card's values the model of the send step is not given (of emailBodies it is given the two ids of each entry).
+const CARD_INPUTS = ["recipients", "callToAction", "senderEmail"];
 
 const EXPECTED_ROWS = [
   { label: "From", input: "senderEmail" },
@@ -90,27 +89,22 @@ test("the send step declares the four rows, From, Recipients, Emails and Call to
 
 // The card shows what the send mails because one value feeds both: each row's
 // input is an input of the send step, fed by one data edge from the start node
-// or the read step, and the send step is the model-free passthrough call whose
-// arguments render those same inputs. No model sits between the card and the
-// send start.
+// or the read step, and the host fills each email_send call of the send step
+// from those rows of the released decision. The model of the send step names
+// only the item of each call.
 const ROW_SOURCES = {
   senderEmail: "start.senderEmail",
   recipients: `${READ}.recipients`,
   emailBodies: `${READ}.emailBodies`,
   callToAction: `${READ}.callToAction`,
 };
-test("every row is a value the model-free send step takes from the start node or the read step, and the rows the send mails with are its arguments (red: a model send step, a row fed from another step, or an argument that is not the row's value)", () => {
+test("every row is a value the send step takes from the start node or the read step (red: a row fed from another step, or a row over no input of the send)", () => {
   const send = refs[SEND];
-  assert.equal(send.url, "{{CINATRA_BASE_URL}}/api/agents/passthrough", "the card sits on a step that is not the passthrough call");
-  assert.equal(send.data.tool, SEND_TOOL);
-  for (const key of ["system", "user", "agent_id"]) assert.equal(Object.hasOwn(send.data, key), false, `the send step carries the model key ${key}`);
+  assert.equal(send.url, "{{CINATRA_BASE_URL}}/api/llm-bridge", "the card sits on a step that is not the model send step");
   const shown = send.metadata.cinatra.publishRows.map((row) => row.input);
   assert.deepEqual(shown, Object.keys(ROW_SOURCES));
   for (const input of shown) assert.equal(sourceOf(SEND, input), ROW_SOURCES[input], `the ${input} row`);
-  const rendered = (value) => value.replace(/^\{#[\s\S]*?#\}/, "");
-  assert.equal(rendered(send.data.input.senderEmail), "{{ senderEmail }}", "the send does not mail from the mailbox the From row shows");
-  assert.equal(Object.hasOwn(send.data.input, "approvedBodies"), false, "the send call passes a list of its own");
-  assert.equal(rendered(send.data.input.campaignId), "{{ campaignId }}");
+  assert.ok(!JSON.stringify(send.data).includes("approvedBodies"), "the send step passes a list of its own");
 });
 
 test("every row is in the form the host's compiler reads", () => {
@@ -152,16 +146,16 @@ test("no row shows an internal identifier (red: a row over the campaign, a refer
 });
 
 test("the card's rows and the send's references trace to one source (red: a row fed from the start node past the read step, or the read step and the send reading different references)", () => {
-  // The From row is the sender the send start takes.
+  // The From row is the run's sender.
   assert.equal(sourceOf(SEND, "senderEmail"), "start.senderEmail");
   // The Recipients, Emails and Call to action rows come from the read step only.
   assert.equal(sourceOf(SEND, "recipients"), `${READ}.recipients`);
   assert.equal(sourceOf(SEND, "emailBodies"), `${READ}.emailBodies`);
   assert.equal(sourceOf(SEND, "callToAction"), `${READ}.callToAction`);
-  // The read step reads the references the send start reads, from the same start inputs.
+  // The read step reads the run's two references; the send step takes none.
   for (const ref of ["approvedDraftBundleRef", "confirmedRecipientsRef"]) {
-    assert.equal(sourceOf(SEND, ref), `start.${ref}`);
     assert.equal(sourceOf(READ, ref), `start.${ref}`);
+    assert.equal(inputOf(refs[SEND], ref), undefined, `the send step takes ${ref}`);
   }
   assert.equal(sourceOf(READ, "emailBodies"), "start.emailBodies");
   assert.equal(sourceOf(READ, "callToAction"), "start.callToAction");
@@ -205,32 +199,29 @@ test("no input the card shows has a default, so a run without it does not start 
 test("the card's values are typed for their rows", () => {
   for (const bodies of [inputOf(refs[SEND], "emailBodies"), (refs[READ].outputs ?? []).find((entry) => entry.title === "emailBodies")]) {
     assert.equal(bodies.type, "array");
-    // The shape an artifacts row reads, a list of { artifactId, representationRevisionId }, with the contact the
-    // send start joins each body on, and the address and the subject the card shows for that draft, which the send
-    // start compares with the message it mails.
+    // The shape an artifacts row reads, a list of { artifactId, representationRevisionId }, with the contact of
+    // each body's draft, and the address and the subject the card shows for that draft.
     assert.deepEqual(bodies.json_schema.items.required, ["artifactId", "representationRevisionId", "contactId", "recipientEmail", "subject"]);
   }
   const recipients = [inputOf(refs[SEND], "recipients"), (refs[READ].outputs ?? []).find((entry) => entry.title === "recipients")];
   for (const entry of recipients) {
     assert.equal(entry.type, "array");
-    assert.deepEqual(Object.keys(entry.json_schema.items.properties).sort(), ["company", "email", "name", "subject"]);
+    assert.deepEqual(Object.keys(entry.json_schema.items.properties).sort(), ["artifactId", "company", "email", "name", "subject"]);
   }
   assert.equal(inputOf(refs[SEND], "callToAction").type, "string");
   assert.equal((refs[READ].outputs ?? []).find((entry) => entry.title === "callToAction").type, "string");
 });
 
-test("the card's own inputs reach the send step's call only through the input hint, never a rendered argument", () => {
-  const values = Object.values(refs[SEND].data.input);
-  const withHint = values.filter((value) => /^\{#[^#]*#\}/.test(value));
-  assert.equal(withHint.length, 1, "the send's call carries no input hint, or more than one");
-  const hint = withHint[0].match(/^\{#[^#]*#\}/)[0];
+test("the card's other values are inputs of the send step that its model's text never prints", () => {
+  const user = refs[SEND].data.user.replace(/\{#[\s\S]*?#\}/g, "");
+  const printed = [...user.matchAll(/\{\{\s*([\s\S]*?)\s*\}\}/g)].map((m) => m[1]).join(" ");
   for (const name of CARD_INPUTS) {
-    assert.ok(hint.includes(`{{ ${name} }}`), `the hint does not name ${name}`);
-    for (const value of values) assert.ok(!value.replace(/^\{#[^#]*#\}/, "").includes(name), `a rendered argument carries ${name}`);
+    assert.ok(inputOf(refs[SEND], name), `the send step takes no ${name}, so the decision would not hold it`);
+    assert.ok(!printed.includes(name), `the model's text prints ${name}`);
   }
 });
 
-test("no step takes or hands on a content digest: the send start mails the approved bodies the card showed", () => {
+test("no step takes or hands on a content digest: the host fills each call from the approved bodies the card showed", () => {
   assert.equal(inputOf(refs[SEND], "contentDigest"), undefined);
   assert.ok(!dataEdges.some((e) => e.source_output === "contentDigest" || e.destination_input === "contentDigest"));
   for (const step of Object.values(refs)) {
@@ -238,12 +229,8 @@ test("no step takes or hands on a content digest: the send start mails the appro
   }
 });
 
-test("the send step's call passes the four arguments and no other key, and the texts name the publish card as the one place the person decides", () => {
-  assert.deepEqual(Object.keys(refs[SEND].data.input).sort(), ARGUMENTS);
-  for (const name of ARGUMENTS) {
-    assert.ok(refs[SEND].data.input[name].endsWith(`{{ ${name} }}`), `the send's call renders ${name} from another value`);
-  }
-  assert.ok(!JSON.stringify(refs[SEND].data).includes(PREVIEW_TOOL), "the send's call names the preview tool");
+test("the send step's texts name the publish card as the one place the person decides", () => {
+  assert.ok(!JSON.stringify(refs[SEND].data).includes(PREVIEW_TOOL), "the send step names the preview tool");
   const description = refs[SEND].metadata.cinatra.description;
   assert.ok(description.includes("publish card"), "the send step's description does not name the publish card");
   for (const text of [description, oas.description]) {
