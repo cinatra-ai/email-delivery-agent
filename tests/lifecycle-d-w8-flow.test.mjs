@@ -212,10 +212,17 @@ test("(19) the closing statement follows the host read, the host read the send, 
   const into = (id) => controlEdges.filter((e) => e.to === id).map((e) => e.from).sort();
   assert.deepEqual(into("delivery_summary"), ["read_items_used"]);
   assert.deepEqual(into("read_items_used"), ["send"]);
-  assert.deepEqual(into("send"), ["resolve_send"]);
-  assert.deepEqual(into("resolve_send"), ["file_recipients"]);
+  // The read is generic steps (cinatra-ai/cinatra#5107): the send follows its last check's ok branch, and its first
+  // step follows the filing step. The end is reached after the closing statement, or from a refused check's closing
+  // message, which runs only if that check's run_refuse step did not fail the run.
+  assert.deepEqual(into("send"), ["resolve_send_branch"]);
+  assert.ok(hasEdge("resolve_send_branch", "send", "ok"), "the send is not on the read's ok branch");
+  assert.deepEqual(into("send_inputs_wrap"), ["file_recipients"]);
   assert.deepEqual(into("file_recipients"), ["start"]);
-  assert.deepEqual(into("end"), ["delivery_summary"]);
+  assert.deepEqual(
+    into("end"),
+    ["delivery_summary", "resolve_send_refused", "send_inputs_refused", "send_join_refused", "send_list_refused"],
+  );
 });
 
 // ---------------------------------------------------------------------------

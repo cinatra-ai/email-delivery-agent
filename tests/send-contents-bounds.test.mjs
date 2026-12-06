@@ -1,9 +1,11 @@
-// The read step counts before it reads - cinatra-ai/cinatra#3089.
+// The read counts before it reads - cinatra-ai/cinatra#3089; generic flow steps
+// since cinatra-ai/cinatra#5107.
 //
-// The read step reads one artifact revision for each body of a mailed draft.
-// Everything it is handed is counted first, against a named limit, and the
-// artifacts are read only after every check that needs no content has passed.
-// The arms run the module over stand-in ports that COUNT their reads.
+// The read reads one artifact revision for each body of a mailed draft, in one
+// batch read of the host. Everything it is handed is counted first, against a
+// named limit, and the artifacts are read only after every check that needs no
+// content has passed. The arms RUN the flow's steps (tests/send-steps-runner.mjs)
+// over stand-in ports that COUNT their reads.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,7 +16,7 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const oas = JSON.parse(readFileSync(join(root, "cinatra", "oas.json"), "utf8"));
 const refs = oas.$referenced_components ?? {};
-const { extensionTool } = await import(new URL("../cinatra/tools/send-contents.mjs", import.meta.url));
+const { sendContents: extensionTool } = await import("./send-steps-runner.mjs");
 
 const BUNDLE_REF = "6f1c2a9e-3b4d-4e5f-8a7b-1c2d3e4f5a6b";
 const LIST_REF = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -69,7 +71,7 @@ async function refused(promise, pattern) {
     () => assert.fail("the call was not refused"),
     (e) => e,
   );
-  assert.equal(error.name, "ExtensionToolCallRefusal");
+  assert.equal(error.name, "RunRefused");
   if (pattern) assert.match(error.message, pattern);
   return error.message;
 }
@@ -205,8 +207,9 @@ test("each read is bounded by a maximum number of bytes, and a body that comes b
     assert.equal(request.objectType, BODY_TYPE);
   }
   const cut = ports({ drafts, truncated: true });
-  await refused(run(range(2).map(bodyOf), cut), /too long/);
-  assert.equal(cut.reads.artifacts.length, 1, "the read went on after a cut body");
+  await refused(run(range(2).map(bodyOf), cut), /^Email body 1 of this run is too long/);
+  // The bodies of the mailed drafts are read in one batch, so both are read; the first cut one is refused.
+  assert.deepEqual(cut.reads.artifacts, ["b-1", "b-2"]);
 });
 
 test("50 mailed drafts are still sent: the limit is not reached", async () => {
@@ -215,6 +218,19 @@ test("50 mailed drafts are still sent: the limit is not reached", async () => {
   const answer = await run(range(50).map(bodyOf), p);
   assert.equal(answer.emailBodies.length, 50);
   assert.equal(p.reads.artifacts.length, 50);
+});
+
+test("the host's batch takes at most 1 MiB of body text in all: mailed bodies past it are refused as too long, never shown", async () => {
+  // Stated limit of the generic read (cinatra-ai/cinatra#5107): the module read each body on its own under 256 KiB;
+  // the batch read of the host caps the texts of one call at 1 MiB in all, so a run whose mailed bodies together pass
+  // it is refused before the card. Nothing the module refused gets through.
+  const big = (i) => `${"x".repeat(300 * 1024)} Body ${i}. ${CTA}`;
+  const drafts = range(5).map((i) => ({ ...draftOf(i), body: i <= 4 ? `Body ${i}. ${CTA}` : big(i) }));
+  const small = ports({ drafts, texts: Object.fromEntries(range(5).map((i) => [`b-${i}`, drafts[i - 1].body])) });
+  await refused(run(range(5).map(bodyOf), small), /^Email body 5 of this run is too long to compare with its draft\.$/);
+  const many = range(5).map((i) => ({ ...draftOf(i), body: `${"y".repeat(250 * 1024)} Body ${i}. ${CTA}` }));
+  const total = ports({ drafts: many, texts: Object.fromEntries(range(5).map((i) => [`b-${i}`, many[i - 1].body])) });
+  await refused(run(range(5).map(bodyOf), total), /^Email body 5 of this run is too long to compare with its draft\.$/);
 });
 
 // ---- the flow's schemas ----
@@ -226,7 +242,8 @@ test("the flow's schemas bound the lists the read and the send take: at most 50,
   const bounded = [
     ["the flow's bodies input", inputOf(oas, "emailBodies")],
     ["the start step's bodies input", inputOf(refs.start, "emailBodies")],
-    ["the read step's bodies input", inputOf(refs.resolve_send, "emailBodies")],
+    ["the read's bodies input", inputOf(refs.send_inputs_wrap, "emailBodies")],
+    ["the join's bodies input", inputOf(refs.send_join_wrap, "emailBodies")],
     ["the read step's bodies output", outputOf(refs.resolve_send, "emailBodies")],
     ["the read step's recipients output", outputOf(refs.resolve_send, "recipients")],
     ["the send step's bodies input", inputOf(refs.send, "emailBodies")],

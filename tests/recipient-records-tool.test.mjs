@@ -240,13 +240,14 @@ test("R9 a row that is not a recipient, or names neither a contact nor an addres
   }
 });
 
-// The send's read step refuses a confirmed recipient list of more than 50 rows
-// (TOO_MANY_RECIPIENTS). This step runs earlier in the flow, so it holds the
+// The send's read refuses a confirmed recipient list of more than 50 rows
+// (TOO_MANY_RECIPIENTS; its check send_join, a generic flow step since
+// cinatra-ai/cinatra#5107). This step runs earlier in the flow, so it holds the
 // same bound over the same count, the rows of the list as handed in (a row
 // that repeats a contact counts as well): a list the send is certain to refuse
 // creates no record.
 
-const sendContents = await import(new URL("../cinatra/tools/send-contents.mjs", import.meta.url));
+const { sendContents, oas: flow } = await import("./send-steps-runner.mjs");
 
 const uniqueRows = (count) => Array.from({ length: count }, (_, k) => ({ contactId: `c-${k + 1}`, email: `p${k + 1}@example.org` }));
 
@@ -315,14 +316,14 @@ test("L4 a list of 51 rows is refused before any row is looked into", async () =
 });
 
 test("L5 the filing step and the read step take one limit", async () => {
-  const limitOf = async (file) => {
-    const source = await readFile(new URL(`../cinatra/tools/${file}`, import.meta.url), "utf8");
-    const found = [...source.matchAll(/^const MAX_RECIPIENT_ROWS = (\d+);$/gm)];
-    assert.equal(found.length, 1, `${file} declares the limit once`);
-    return Number(found[0][1]);
-  };
-  const limit = await limitOf("recipient-records.mjs");
-  assert.equal(limit, await limitOf("send-contents.mjs"));
+  const source = await readFile(new URL("../cinatra/tools/recipient-records.mjs", import.meta.url), "utf8");
+  const found = [...source.matchAll(/^const MAX_RECIPIENT_ROWS = (\d+);$/gm)];
+  assert.equal(found.length, 1, "recipient-records.mjs declares the limit once");
+  const limit = Number(found[0][1]);
+  // The read's check of the same count, in its jq program.
+  const program = flow.$referenced_components.send_join.output_values.verdict;
+  const inFlow = [...program.matchAll(/\(\$R \| length\) > (\d+)/g)].map((m) => Number(m[1]));
+  assert.deepEqual(inFlow, [limit]);
 
   // Both steps give the same answer on the same lists at the boundary: the
   // filing step refuses exactly the lists the read step refuses for their
@@ -346,7 +347,7 @@ test("L5 the filing step and the read step take one limit", async () => {
     };
     // Past the count the read step refuses these lists for another reason (no
     // body is readable here); only the count's code is compared.
-    const error = await sendContents.extensionTool({ input, ports }).then(() => null, (e) => e);
+    const error = await sendContents({ input, ports }).then(() => null, (e) => e);
     return Boolean(error && /^TOO_MANY_RECIPIENTS: /.test(error.message));
   };
   const filingStepRefusesTheCount = async (rows) => {

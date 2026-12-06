@@ -17,10 +17,14 @@
 //      no root screen is listed and the send step asks for no approval of its
 //      own.
 //   2. The send step is reached only along the one path start, filing, read,
-//      send; nothing branches; after the send the host read and then the
-//      closing statement run. The send is the flow's one model step: every
-//      step in front of it is a model-free passthrough call, so a run reaches
-//      the publish card without handing a record of the campaign to a model.
+//      send, and only on the ok branch of the read's last check; the read's
+//      four checks are the only steps that branch, each to its next step on ok
+//      and otherwise to a run_refuse that ends the run (cinatra-ai/cinatra#5107);
+//      after the send the host read and then the closing statement run. The
+//      send is the flow's one model step: every step in front of it is a
+//      model-free passthrough call, template, jq check or branch, so a run
+//      reaches the publish card without handing a record of the campaign to a
+//      model.
 //   3. The send step is a model step on the model bridge (cinatra#4860) that
 //      declares email_send as its one tool and calls it once per approved
 //      email with the email's two ids. The model is given those two ids of
@@ -32,7 +36,9 @@
 //      explicit lists: a name that is not on a list fails, so a tool added to
 //      any step turns the suite red until the list names it. No step names the
 //      former send start, and the manifest consumes exactly the two primitives
-//      the flow calls.
+//      the send and the host read call (the read's generic host tools,
+//      objects_read, artifact_content_read and run_refuse, are the
+//      passthrough's own and are not consumed primitives).
 //
 // Each test names the change that turns it red.
 //
@@ -62,6 +68,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (rel) => JSON.parse(readFileSync(path.join(root, rel), "utf8"));
 const oas = readJson("cinatra/oas.json");
 const pkg = readJson("package.json");
+const { READ_STEPS, CHECKS } = await import("./send-steps-runner.mjs");
 
 const refOf = (r) => r?.$component_ref;
 const steps = oas.$referenced_components;
@@ -73,7 +80,11 @@ const edges = (oas.control_flow_connections ?? []).map((e) => ({
 }));
 
 const FILING = "file_recipients";
+// The read of what the send mails: generic steps (cinatra-ai/cinatra#5107); resolve_send is its last check, whose
+// outputs the send takes, and READ_FIRST the step the filing goes on to.
 const READ = "resolve_send";
+const READ_FIRST = "send_inputs_wrap";
+const READ_CALLS = READ_STEPS.filter((id) => steps[id]?.component_type === "ApiNode");
 const SEND = "send";
 const SUMMARY = "delivery_summary";
 const USED = "read_items_used";
@@ -116,10 +127,10 @@ test("the flow is one flat graph whose steps are the ones this suite names", () 
     [],
     "the flow nests a flow, which this suite does not read",
   );
-  assert.deepEqual([...nodeIds].sort(), ["delivery_summary", "end", FILING, READ, SEND, USED, "start"].sort());
+  assert.deepEqual([...nodeIds].sort(), ["delivery_summary", "end", FILING, ...READ_STEPS, SEND, USED, "start"].sort());
   assert.equal(steps[FILING].component_type, "ApiNode");
-  assert.equal(steps[READ].component_type, "ApiNode");
-  assert.match(steps[READ].url, /\/api\/agents\/passthrough$/);
+  assert.equal(steps[READ].component_type, "PluginExtractNode");
+  for (const id of READ_CALLS) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
   assert.equal(steps[SEND].component_type, "ApiNode");
   assert.equal(steps[SUMMARY].component_type, "OutputMessageNode");
   assert.equal(steps[SEND].url, "{{CINATRA_BASE_URL}}/api/llm-bridge");
@@ -243,23 +254,33 @@ test("the step after the send calls the host's run_decision_items_used with the 
 });
 
 test("the send step is reached only along start, filing, read (red: an edge into the send, the read or the filing from any other step)", () => {
-  assert.deepEqual(into(SEND).map((e) => e.from), [READ], "the send has another way in");
-  assert.deepEqual(into(READ).map((e) => e.from), [FILING], "the read before the send has another way in");
+  assert.deepEqual(into(SEND).map((e) => [e.from, e.branch]), [[`${READ}_branch`, "ok"]], "the send has another way in than the read's ok branch");
+  assert.deepEqual(into(READ_FIRST).map((e) => e.from), [FILING], "the read before the send has another way in");
   assert.deepEqual(into(FILING).map((e) => e.from), ["start"], "the filing before the send has another way in");
   assert.deepEqual(outOf("start").map((e) => e.to), [FILING], "the run does not begin with the filing step");
   assert.ok(reach().has(SEND), "the send is not reachable at all");
   assert.equal(reach(FILING).has(SEND), false, "the send is reachable around the filing step");
-  assert.equal(reach(READ).has(SEND), false, "the send is reachable around the read step");
+  for (const id of READ_STEPS.filter((s) => !/_refuse$|_refused$/.test(s))) {
+    assert.equal(reach(id).has(SEND), false, `the send is reachable around ${id}`);
+  }
 });
 
-test("nothing branches and every step has one way out (red: a second edge out of a step, a named branch, or a branching step)", () => {
-  for (const id of nodeIds.filter((n) => n !== "end")) {
+test("only the read's four checks branch: on ok to the next step, otherwise to a run_refuse; every other step has one way out (red: a second edge out of a step, another branching step, or a check whose refusal goes on)", () => {
+  const branching = Object.entries(steps).filter(([, c]) => c.component_type === "BranchingNode").map(([id]) => id);
+  assert.deepEqual(branching.sort(), CHECKS.map(([check]) => `${check}_branch`).sort());
+  for (const [check, onOk] of CHECKS) {
+    const id = `${check}_branch`;
+    assert.deepEqual(steps[id].mapping, { ok: "ok" });
+    assert.deepEqual(outOf(id).map((e) => [e.branch, e.to]).sort(), [["default", `${check}_refuse`], ["ok", onOk]].sort(), id);
+    assert.equal(steps[`${check}_refuse`].data.tool, "run_refuse");
+    assert.deepEqual(outOf(`${check}_refuse`).map((e) => e.to), [`${check}_refused`]);
+    assert.deepEqual(outOf(`${check}_refused`).map((e) => e.to), ["end"]);
+  }
+  for (const id of nodeIds.filter((n) => n !== "end" && !branching.includes(n))) {
     const out = outOf(id);
     assert.equal(out.length, 1, `${id} has ${out.length} ways out`);
     assert.equal(out[0].branch, undefined, `${id}'s edge is a named branch`);
   }
-  const branching = Object.entries(steps).filter(([, c]) => c.component_type === "BranchingNode");
-  assert.deepEqual(branching.map(([id]) => id), [], "a step of the flow branches");
 });
 
 test("after the send the run reads the host's record and ends through the closing statement (red: an edge from the send to anything else)", () => {
@@ -303,7 +324,10 @@ const SEND_STEP_TOOLS = [SEND_TOOL];
 // list.
 const OTHER_STEP_NAMES = {
   [FILING]: ["extension_tool", "recipient_records"],
-  [READ]: ["extension_tool", "send_contents"],
+  read_send_list: ["objects_read"],
+  read_send_bundle: ["objects_read"],
+  read_send_bodies: ["artifact_content_read"],
+  ...Object.fromEntries(CHECKS.map(([check]) => [`${check}_refuse`, ["run_refuse"]])),
   [USED]: [HOST_READ],
 };
 
@@ -377,7 +401,7 @@ test("the send is the one model step and declares email_send alone; no other ste
     .filter(([, c]) => /\/api\/llm-bridge\b/.test(String(c.url ?? "")))
     .map(([id]) => id);
   assert.deepEqual(modelSteps, [SEND]);
-  for (const id of [FILING, READ, USED]) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
+  for (const id of [FILING, ...READ_CALLS, USED]) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
   assert.equal(Object.values(steps).filter((c) => c.id === SEND).length, 1, "two steps share the send step's id");
 });
 
