@@ -28,7 +28,7 @@ import { dirname, join } from "node:path";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const oas = JSON.parse(readFileSync(join(root, "cinatra", "oas.json"), "utf8"));
 const refs = oas.$referenced_components ?? {};
-const { extensionTool } = await import(new URL("../cinatra/tools/send-contents.mjs", import.meta.url));
+const { sendContents: extensionTool } = await import("./send-steps-runner.mjs");
 
 const BUNDLE_REF = "6f1c2a9e-3b4d-4e5f-8a7b-1c2d3e4f5a6b";
 const LIST_REF = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -86,7 +86,7 @@ async function refusal(promise, pattern) {
     () => assert.fail("the call was not refused"),
     (e) => e,
   );
-  assert.equal(error.name, "ExtensionToolCallRefusal");
+  assert.equal(error.name, "RunRefused");
   if (pattern) assert.match(error.message, pattern);
   return error.message;
 }
@@ -183,10 +183,11 @@ test("the send step passes no list of its own: the approved list is the one inpu
   const emails = send.metadata.cinatra.publishRows.find((row) => row.label === "Emails");
   assert.equal(emails.kind, "artifacts");
   assert.equal(emails.input, "emailBodies");
-  // That input is the read step's output, and the read step runs right before the send.
+  // That input is the read's output, and the read's last check runs right before the send: the send is reached only on
+  // its ok branch (the read is generic steps since cinatra-ai/cinatra#5107).
   assert.equal(sourceOf("send", emails.input), "resolve_send.emailBodies");
-  const into = (oas.control_flow_connections ?? []).filter((e) => refOf(e.to_node) === "send").map((e) => refOf(e.from_node));
-  assert.deepEqual(into, ["resolve_send"], "a run reaches the send other than through the read step");
+  const into = (oas.control_flow_connections ?? []).filter((e) => refOf(e.to_node) === "send").map((e) => [refOf(e.from_node), e.from_branch]);
+  assert.deepEqual(into, [["resolve_send_branch", "ok"]], "a run reaches the send other than through the read's ok branch");
 });
 
 // What the host reads from the released decision (cinatra#4860). The publish gate
@@ -273,7 +274,7 @@ test("the read step's bodies and the send's bodies carry the contact, the addres
     assert.equal(entry.json_schema.maxItems, 50);
   }
   // The bodies the run hands in may name their contact.
-  for (const owner of [oas, refs.start, refs.resolve_send]) {
+  for (const owner of [oas, refs.start, refs.send_inputs_wrap, refs.send_join_wrap]) {
     const items = inputOf(owner, "emailBodies").json_schema.items;
     assert.deepEqual(Object.keys(items.properties), ["artifactId", "representationRevisionId", "contactId"]);
     assert.deepEqual(items.required, ["artifactId", "representationRevisionId"]);

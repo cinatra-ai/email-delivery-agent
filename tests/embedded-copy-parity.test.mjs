@@ -4,16 +4,20 @@
 // whole. The application stops a run in front of a publishing step and takes a
 // person's decision there, and it does so only for a step that sits at the top
 // level of the root flow; a send nested in a subflow can never be released. The
-// application serves this package's tools (recipient_records, send_contents)
-// only to steps that sit directly in a definition that a root flow node of this
-// package references, as copies of this flow's own steps. So the outreach cuts
-// this flow in two:
+// application serves this package's tool (recipient_records) only to steps
+// that sit directly in a definition that a root flow node of this package
+// references, as copies of this flow's own steps. So the outreach cuts this
+// flow in two:
 //
 //   1. an embedded copy that PREPARES the send: start, the filing step, the
-//      read step, end. The two tool steps are this flow's, the id aside. The
-//      end hands on what the read step resolved: the recipients, the emails and
-//      the call to action. The copy has no publishing step, no step that waits
-//      for a person and no model step.
+//      read (the generic steps that resolve what the send mails, since
+//      cinatra-ai/cinatra#5107), end. The filing step and every step of the
+//      read are this flow's, the id aside. The end hands on what the read
+//      resolved: the recipients, the emails and the call to action, reached on
+//      the read's ok branch only. The copy has no publishing step, no step that
+//      waits for a person and no model step; its only closing messages are the
+//      read's refusal endings, reached only if a run_refuse step did not fail
+//      the run.
 //   2. this flow's send step, carried unchanged to the top level of the
 //      outreach flow, where it is the publishing step: its card rows, its
 //      confirmation and its renderer stay as they are. It takes the three
@@ -22,7 +26,9 @@
 //
 // The fixtures are those two values taken whole:
 //   tests/fixtures/email-outreach-delivery-subflow.json   the prepare copy, the
-//     value of "email-delivery-subflow" with the generator's prefix "sender-";
+//     value of "email-delivery-subflow" with the generator's prefix "sender-"
+//     (the copy the outreach embeds from this flow; after a change of this flow
+//     it is the copy the outreach must re-embed);
 //   tests/fixtures/email-outreach-delivery-send.json      the send step, the
 //     value of "send", unprefixed.
 // The rule is EQUALITY: the copy is this flow with the named differences in
@@ -42,6 +48,7 @@ const oas = readJson("cinatra", "oas.json");
 const copy = readJson("tests", "fixtures", "email-outreach-delivery-subflow.json");
 const carried = readJson("tests", "fixtures", "email-outreach-delivery-send.json");
 const own = oas.$referenced_components;
+const { READ_STEPS, CHECKS } = await import("./send-steps-runner.mjs");
 
 const PREFIX = "sender-";
 const COPY_ID = "email-delivery-subflow";
@@ -185,13 +192,18 @@ const DIFFERENCES = [
     apply: dataEdgeToEnd("resolve_send", output),
   })),
   {
-    name: "control-edge resolve_send to end",
-    why: "The copy ends after the read step; the carried send runs after the copy.",
+    name: "control-edge resolve_send_branch ok to end",
+    why: "The copy ends after the read, on the read's ok branch only; the carried send runs after the copy.",
     apply(flow) {
+      assert.ok(
+        !flow.control_flow_connections.some((e) => refOf(e.from_node) === "resolve_send_branch" && e.from_branch === "ok"),
+        "the read's ok branch already goes on",
+      );
       flow.control_flow_connections.push({
         component_type: "ControlFlowEdge",
-        name: "resolve_send_to_end",
-        from_node: { $component_ref: "resolve_send" },
+        name: "resolve_send_branch_to_end",
+        from_node: { $component_ref: "resolve_send_branch" },
+        from_branch: "ok",
         to_node: { $component_ref: "end" },
       });
     },
@@ -300,22 +312,32 @@ test("the send is carried to the outreach's top level exactly as this flow has i
   assert.equal(carried.id, "send");
 });
 
-test("the copy's two tool steps are this flow's, the id aside", () => {
-  for (const key of ["file_recipients", "resolve_send"]) {
+test("the copy's filing step and every step of the read are this flow's, the id aside", () => {
+  for (const key of ["file_recipients", ...READ_STEPS]) {
     assert.deepStrictEqual(unprefixed(key), own[key], `${key} differs from this flow's`);
   }
 });
 
-test("the copy only prepares: the four steps in one line, no publishing step, no step that waits for a person, no model step", () => {
+test("the copy only prepares: start, filing, the read, end in one road; no publishing step, no step that waits for a person, no model step", () => {
   const steps = copy.$referenced_components;
-  assert.deepStrictEqual(Object.keys(steps), [`${PREFIX}start`, `${PREFIX}file_recipients`, `${PREFIX}resolve_send`, `${PREFIX}end`]);
-  assert.deepStrictEqual(copy.nodes.map(refOf), Object.keys(steps));
-  assert.deepStrictEqual(
-    copy.control_flow_connections.map((e) => `${refOf(e.from_node)}>${refOf(e.to_node)}`),
-    [`${PREFIX}start>${PREFIX}file_recipients`, `${PREFIX}file_recipients>${PREFIX}resolve_send`, `${PREFIX}resolve_send>${PREFIX}end`],
-  );
+  assert.deepEqual(Object.keys(steps), [`${PREFIX}start`, `${PREFIX}file_recipients`, ...READ_STEPS.map((id) => PREFIX + id), `${PREFIX}end`]);
+  assert.deepEqual(copy.nodes.map(refOf), Object.keys(steps));
+  const edges = copy.control_flow_connections.map((e) => `${refOf(e.from_node)}>${e.from_branch ?? ""}>${refOf(e.to_node)}`);
+  const p = (id) => PREFIX + id;
+  const expected = [`${p("start")}>>${p("file_recipients")}`, `${p("file_recipients")}>>${p("send_inputs_wrap")}`];
+  const after = { send_inputs: "read_send_list", send_list: "read_send_bundle", send_join: "read_send_bodies" };
+  const before = { send_inputs: "send_inputs_wrap", send_list: "send_list_wrap", send_join: "send_join_wrap", resolve_send: "resolve_send_wrap" };
+  for (const [check] of CHECKS) {
+    expected.push(`${p(before[check])}>>${p(check)}`, `${p(check)}>>${p(check + "_branch")}`);
+    expected.push(`${p(check + "_branch")}>ok>${after[check] ? p(after[check]) : p("end")}`);
+    expected.push(`${p(check + "_branch")}>default>${p(check + "_refuse")}`, `${p(check + "_refuse")}>>${p(check + "_refused")}`, `${p(check + "_refused")}>>${p("end")}`);
+  }
+  expected.push(`${p("read_send_list")}>>${p("send_list_wrap")}`, `${p("read_send_bundle")}>>${p("send_join_wrap")}`, `${p("read_send_bodies")}>>${p("resolve_send_wrap")}`);
+  assert.deepEqual([...edges].sort(), [...expected].sort());
   for (const step of Object.values(steps)) {
-    assert.ok(!["InputMessageNode", "OutputMessageNode", "AgentNode", "LlmNode", "FlowNode"].includes(step.component_type), `${step.id} is a ${step.component_type}`);
+    const closing = step.component_type === "OutputMessageNode";
+    assert.ok(!closing || /_refused$/.test(step.id), `${step.id} is a closing message other than a refusal ending`);
+    assert.ok(!["InputMessageNode", "AgentNode", "LlmNode", "FlowNode"].includes(step.component_type), `${step.id} is a ${step.component_type}`);
     assert.notEqual(step.metadata?.cinatra?.publishes, true, `${step.id} publishes`);
     assert.equal(step.metadata?.cinatra?.publishRows, undefined, `${step.id} declares card rows`);
     assert.equal(step.metadata?.cinatra?.confirmations, undefined, `${step.id} declares confirmations`);
@@ -356,7 +378,7 @@ test("no step of the copy, and no step of this flow or of the carried send, name
   assert.match(left((f) => start(f).metadata.cinatra.hidden.push("senderEmail")).join(), /hidden names senderEmail/);
   assert.match(left((f) => (start(f).metadata.cinatra.inputTitles = { senderEmail: "x" })).join(), /inputTitles names senderEmail/);
   assert.match(left((f) => f.inputs.push({ title: "senderEmail", type: "string" })).join(), /flow's inputs/);
-  assert.match(left((f) => f.$referenced_components[`${PREFIX}resolve_send`].data.input.input.callToAction = "{{ senderEmail }}").join(), /renders senderEmail/);
+  assert.match(left((f) => f.$referenced_components[`${PREFIX}read_send_list`].data.input.objectId = "{{ senderEmail }}").join(), /renders senderEmail/);
   assert.match(left((f) => f.data_flow_connections[0].source_output = "senderEmail").join(), /has no senderEmail/);
 });
 

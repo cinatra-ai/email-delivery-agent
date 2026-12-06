@@ -47,8 +47,10 @@ const refs = oas.$referenced_components ?? {};
 
 const PREVIEW_TOOL = "email_outreach_send_initial_preview";
 const SEND = "send";
+// The read in front of the send is generic steps since cinatra-ai/cinatra#5107: resolve_send is its last check,
+// whose outputs the send takes; send_inputs_wrap takes the run's references, bodies and call to action.
 const READ = "resolve_send";
-const READ_TOOL = "send_contents";
+const READ_IN = "send_inputs_wrap";
 const ROW_INPUTS = ["senderEmail", "recipients", "emailBodies", "callToAction"];
 // The card's values the model of the send step is not given (of emailBodies it is given the two ids of each entry).
 const CARD_INPUTS = ["recipients", "callToAction", "senderEmail"];
@@ -152,20 +154,25 @@ test("the card's rows and the send's references trace to one source (red: a row 
   assert.equal(sourceOf(SEND, "recipients"), `${READ}.recipients`);
   assert.equal(sourceOf(SEND, "emailBodies"), `${READ}.emailBodies`);
   assert.equal(sourceOf(SEND, "callToAction"), `${READ}.callToAction`);
-  // The read step reads the run's two references; the send step takes none.
+  // The read takes the run's two references; the send step takes none.
   for (const ref of ["approvedDraftBundleRef", "confirmedRecipientsRef"]) {
-    assert.equal(sourceOf(READ, ref), `start.${ref}`);
+    assert.equal(sourceOf(READ_IN, ref), `start.${ref}`);
     assert.equal(inputOf(refs[SEND], ref), undefined, `the send step takes ${ref}`);
   }
-  assert.equal(sourceOf(READ, "emailBodies"), "start.emailBodies");
-  assert.equal(sourceOf(READ, "callToAction"), "start.callToAction");
-  const call = refs[READ].data;
-  assert.equal(call.tool, "extension_tool");
-  assert.equal(call.input.name, READ_TOOL);
-  assert.equal(call.input.input.recipientsRef, "{{ confirmedRecipientsRef }}");
-  assert.equal(call.input.input.draftBundleRef, "{{ approvedDraftBundleRef }}");
-  assert.match(call.input.input.emailBodies, /\{\{ emailBodies \| tojson \}\}$/);
-  assert.equal(call.input.input.callToAction, "{{ callToAction }}");
+  assert.equal(sourceOf(READ_IN, "emailBodies"), "start.emailBodies");
+  assert.equal(sourceOf(READ_IN, "callToAction"), "start.callToAction");
+  assert.equal(sourceOf("send_join_wrap", "emailBodies"), "start.emailBodies");
+  assert.equal(sourceOf("resolve_send_wrap", "callToAction"), "start.callToAction");
+  // The two objects it reads are the ones the references name, through the host's objects_read.
+  assert.equal(sourceOf("read_send_list", "listRef"), "send_inputs.listRef");
+  assert.equal(sourceOf("read_send_bundle", "bundleRef"), "send_inputs.bundleRef");
+  for (const id of ["read_send_list", "read_send_bundle"]) assert.equal(refs[id].data.tool, "objects_read", id);
+  assert.equal(refs.read_send_bodies.data.tool, "artifact_content_read");
+  assert.equal(refs.read_send_bodies.data.input.objectType, "@cinatra-ai/email:body");
+  for (const step of Object.values(refs).filter((c) => c.id !== SEND)) {
+    assert.notEqual(step.metadata?.cinatra?.publishes, true, `${step.id} publishes`);
+    assert.ok([undefined, "read_only", "write"].includes(step.metadata?.cinatra?.riskClass), `${step.id} has the risk class ${step.metadata?.cinatra?.riskClass}`);
+  }
   assert.equal(refs[READ].metadata.cinatra.riskClass, "read_only");
   assert.equal(refs[READ].metadata.cinatra.publishes, false);
   // A caller cannot hand in a recipient list of its own: the flow takes none.
@@ -188,12 +195,17 @@ test("no input a person types has a default, and the bodies' only default is the
   for (const name of ROW_INPUTS) {
     assert.equal(Object.hasOwn(inputOf(refs[SEND], name), "default"), false, `the send step's ${name} has a default`);
   }
+  // The read's check declares the empty value as the default of each output (an extract step keeps its default when
+  // its program answers null), but that default never reaches the card: the send is reached only on the check's ok
+  // branch, and the check answers ok only with the values, at least one email (the ok cases of the read's tests).
+  const empty = { recipients: [], emailBodies: [], callToAction: "" };
   for (const name of ["recipients", "emailBodies", "callToAction"]) {
     const output = (refs[READ].outputs ?? []).find((entry) => entry.title === name);
     assert.ok(output, `the read step hands on no ${name}`);
-    assert.equal(Object.hasOwn(output, "default"), false, `the read step's ${name} has a default`);
+    assert.deepEqual(output.default, empty[name], `the read step's ${name} has another default`);
   }
-  for (const name of ["emailBodies", "callToAction"]) assert.equal(Object.hasOwn(inputOf(refs[READ], name), "default"), false, `the read step's ${name} has a default`);
+  for (const name of ["emailBodies", "callToAction"]) assert.equal(Object.hasOwn(inputOf(refs[READ_IN], name), "default"), false, `the read's ${name} has a default`);
+  assert.deepEqual(refs[`${READ}_branch`].mapping, { ok: "ok" });
   // The run form requires the values a person types; the bodies come from the parent and are hidden.
   const { required, hidden } = refs.start.metadata.cinatra;
   assert.deepEqual([...required].sort(), ["callToAction", "senderEmail"]);

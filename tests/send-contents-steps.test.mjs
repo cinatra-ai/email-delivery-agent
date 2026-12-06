@@ -1,12 +1,17 @@
-// The read step's module shows what the send mails - cinatra-ai/cinatra#3089.
+// The flow's read of what the send mails - cinatra-ai/cinatra#3089; generic
+// steps since cinatra-ai/cinatra#5107 (before, the declared module
+// send-contents.mjs, whose cases these are, kept with the same inputs, outputs
+// and sentences).
 //
-// The module reads the two references the send start reads (the approved draft
+// The read reads the two references the send start reads (the approved draft
 // bundle and the confirmed recipient list) and gives the publish card the
 // recipients the send mails and the body revisions of the drafts it mails. The
-// arms run the module over stand-in ports and compare its answer with a copy of
-// the send start's own reading of the same two objects (cinatra
-// src/lib/trigger-email-send-use-cases.ts at c35e539a6, runInitialSend: the
-// drafts under `drafts`, the address from recipientEmailFor, the body as
+// arms RUN the flow's steps (tests/send-steps-runner.mjs: the templates, the jq
+// programs through the jq command line tool, the branches, and a stand-in host
+// for objects_read, the batch artifact_content_read and run_refuse) and compare
+// the answer with a copy of the send start's own reading of the same two objects
+// (cinatra src/lib/trigger-email-send-use-cases.ts at c35e539a6, runInitialSend:
+// the drafts under `drafts`, the address from recipientEmailFor, the body as
 // `draft.body ?? draft.bodyHtml ?? ""`, a draft without an address not mailed).
 //
 // What these arms prove about the recipients: the card lists the addresses the
@@ -14,11 +19,11 @@
 // list. They do not prove whom the pipeline finally mails. When the workspace's
 // development-mode recipient override is on, the pipeline replaces every
 // address with the configured override address (and empties cc and bcc); no
-// port of this module can read that setting, so the copy below models the send
+// step of the read can read that setting, so the copy below models the send
 // start only, up to the address it hands on.
 //
-// The card's values are bound to the send. Each approved body the step hands
-// on carries the address and the subject of its draft as the step read them,
+// The card's values are bound to the send. Each approved body the read hands
+// on carries the address and the subject of its draft as the read found them,
 // the same address and subject the card's Recipients row shows for that draft.
 // The send start compares, entry for entry, the contact, the address it
 // resolves (outer white space removed, then exactly, the case included) and the
@@ -27,15 +32,14 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 const oas = JSON.parse(readFileSync(join(root, "cinatra", "oas.json"), "utf8"));
-const MODULE_PATH = "./cinatra/tools/send-contents.mjs";
-const { extensionTool } = await import(new URL(`../${MODULE_PATH.slice(2)}`, import.meta.url));
+const { sendContents: extensionTool } = await import("./send-steps-runner.mjs");
 
 const BUNDLE_REF = "6f1c2a9e-3b4d-4e5f-8a7b-1c2d3e4f5a6b";
 const LIST_REF = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
@@ -154,16 +158,14 @@ async function refusal(promise) {
     () => assert.fail("the call was not refused"),
     (e) => e,
   );
-  assert.equal(error.name, "ExtensionToolCallRefusal");
+  assert.equal(error.name, "RunRefused");
   return error.message;
 }
 
-test("the manifest declares send_contents once, at the shipped module, as embeddable", async () => {
-  const entries = pkg.cinatra.tools.filter((t) => t.name === "send_contents");
-  assert.deepEqual(entries, [{ name: "send_contents", module: MODULE_PATH, embeddable: true }]);
-  assert.ok(existsSync(join(root, MODULE_PATH)));
-  assert.equal(typeof extensionTool, "function");
-  assert.equal(extensionTool.length, 1);
+test("the package declares no send_contents module and no step calls one: the read is the flow's own generic steps", () => {
+  assert.equal(pkg.cinatra.tools.some((t) => t.name === "send_contents"), false);
+  assert.ok(!JSON.stringify(oas).includes("send_contents"), "a step still names send_contents");
+  assert.ok(!JSON.stringify(pkg).includes("send-contents"), "the manifest still names the module");
 });
 
 test("the card's recipients and bodies are exactly the drafts the send mails, from the same two references", async () => {
@@ -472,16 +474,68 @@ test("a draft with a blank contactId and a valid recipientId reaches the card wi
   }
 });
 
-test("the filing step and the read step declare the contact key function with one text", () => {
-  const sourceOf = (file) => readFileSync(join(root, "cinatra", "tools", file), "utf8");
-  const textOf = (file) => {
-    const found = [...sourceOf(file).matchAll(/^const contactKeyOf = .*;$/gm)];
-    assert.equal(found.length, 1, `${file} declares the function once`);
-    return found[0][0];
-  };
-  assert.equal(textOf("recipient-records.mjs"), textOf("send-contents.mjs"));
-  for (const file of ["recipient-records.mjs", "send-contents.mjs"]) {
-    const found = sourceOf(file).match(/trimmedOrNone\((?:draft|row|item)\.contactId\)/g) ?? [];
-    assert.equal(found.length, 1, `${file} derives a contact key in one place only`);
+// ---- the generic steps themselves (cinatra-ai/cinatra#5107) ----
+
+const runner = await import("./send-steps-runner.mjs");
+
+test("G1 the read is the flow's generic steps: objects_read, the batch artifact_content_read, jq checks and run_refuse; only the filing calls a declared tool", () => {
+  const steps = oas.$referenced_components;
+  const tools = Object.fromEntries(runner.READ_STEPS.filter((id) => steps[id].component_type === "ApiNode").map((id) => [id, steps[id].data.tool]));
+  assert.deepEqual(tools, {
+    send_inputs_refuse: "run_refuse",
+    read_send_list: "objects_read",
+    send_list_refuse: "run_refuse",
+    read_send_bundle: "objects_read",
+    send_join_refuse: "run_refuse",
+    read_send_bodies: "artifact_content_read",
+    resolve_send_refuse: "run_refuse",
+  });
+  const calling = Object.values(steps).filter((c) => c.data?.tool === "extension_tool").map((c) => [c.id, c.data.input.name]);
+  assert.deepEqual(calling, [["file_recipients", "recipient_records"]]);
+  assert.deepEqual(pkg.cinatra.tools.map((t) => t.name), ["recipient_records"]);
+  for (const [check] of runner.CHECKS) {
+    assert.equal(steps[check].component_type, "PluginExtractNode");
+    assert.equal(steps[check].llm_config, null, `${check} is not a model step`);
+    assert.equal(steps[`${check}_refuse`].data.input.sentence, "{{ sentence }}");
   }
+  const bodies = steps.read_send_bodies.data.input;
+  assert.equal(bodies.objectType, "@cinatra-ai/email:body");
+  assert.equal(bodies.maxBytes, runner.READ_CAP_BYTES);
+  assert.match(bodies.references, /\{\{ references \| tojson \}\}$/);
+});
+
+test("G2 a list that is not a recipient list is refused before the bundle is read, and a refused join reads no body", async () => {
+  const notList = ports({ objects: { [LIST_REF]: { ...LIST, type: "@cinatra-ai/other:thing" }, [BUNDLE_REF]: BUNDLE } });
+  await refusal(call(fullInput(), notList));
+  assert.deepEqual(notList.reads, [LIST_REF]);
+  const calls = [];
+  await assert.rejects(runner.sendContents({ input: fullInput(JSON.stringify(BODIES.slice(0, 2))), ports: ports() }, calls), runner.RunRefused);
+  assert.deepEqual(calls.map((c) => c.tool), ["objects_read", "objects_read", "run_refuse"]);
+});
+
+test("G3 a body the host cannot read is refused as not an email body (the module failed with the port's own error)", async () => {
+  const message = await refusal(call(fullInput(), ports({ texts: { "a-1": TEXTS["a-1"], "a-3": TEXTS["a-3"] } })));
+  assert.equal(message, "Email body 2 of this run is not an email body.");
+});
+
+test("G4 a draft body that is not text is refused as not the body of its draft (stricter: the module compared its JavaScript text form)", async () => {
+  for (const body of [5, true, ["Hello"], { text: "Hello" }]) {
+    const bundle = structuredClone(BUNDLE);
+    bundle.data.drafts[0].body = body;
+    const message = await refusal(call(fullInput(), ports({ objects: { [LIST_REF]: LIST, [BUNDLE_REF]: bundle }, texts: { ...TEXTS, "a-1": String(body) } })));
+    assert.equal(message, "Email body 1 of this run is not the body of approved draft 1, which is the body the send mails.");
+  }
+});
+
+test("G5 the white space trimmed is JavaScript's, the text passes through the templates unchanged, and a run without a reference is refused before any read", async () => {
+  const padded = await call({ ...fullInput(), recipientsRef: `　${LIST_REF}﻿`, draftBundleRef: ` ${BUNDLE_REF} `, callToAction: ` ${CALL_TO_ACTION}\t` });
+  assert.equal(padded.callToAction, CALL_TO_ACTION);
+  const odd = "Hello Ada,\n\nA `code` <b>bold</b> & 'quoted' é \u{1F600} idea. Book a call.";
+  const bundle = structuredClone(BUNDLE);
+  bundle.data.drafts[0].body = odd;
+  const answer = await call(fullInput(), ports({ objects: { [LIST_REF]: LIST, [BUNDLE_REF]: bundle }, texts: { ...TEXTS, "a-1": `${odd}　\n` } }));
+  assert.equal(answer.emailBodies.length, 2);
+  const p = ports();
+  await refusal(call({ ...fullInput(), recipientsRef: "　﻿" }, p));
+  assert.deepEqual(p.reads, []);
 });

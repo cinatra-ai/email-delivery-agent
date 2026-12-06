@@ -76,26 +76,24 @@ test("S2 the file_recipients component has the declared shape", () => {
   });
 });
 
-test("S3 the step is listed directly after the start and directly before the read step in front of the send", () => {
+// The read in front of the send is generic steps since cinatra-ai/cinatra#5107: it begins with send_inputs_wrap and
+// ends with resolve_send, whose check's ok branch goes on to the send.
+const { READ_STEPS } = await import("./send-steps-runner.mjs");
+
+test("S3 the step is listed directly after the start and directly before the read in front of the send", () => {
   const ids = oas.nodes.map((n) => n.$component_ref);
   assert.equal(ids[ids.indexOf("start") + 1], "file_recipients");
-  assert.equal(ids[ids.indexOf("file_recipients") + 1], "resolve_send");
-  assert.equal(ids[ids.indexOf("resolve_send") + 1], "send");
+  assert.deepEqual(ids.slice(ids.indexOf("file_recipients") + 1, ids.indexOf("file_recipients") + 1 + READ_STEPS.length), [...READ_STEPS]);
+  assert.equal(ids[ids.indexOf("file_recipients") + 1 + READ_STEPS.length], "send");
 });
 
-test("S4 the edge list puts the filing step directly before the read step in front of the send", () => {
+test("S4 the edge list puts the filing step directly before the read in front of the send", () => {
   const edges = controlEdges().map(([a, b]) => `${a} -> ${b}`);
-  assert.deepEqual(edges, [
-    "start -> file_recipients",
-    "file_recipients -> resolve_send",
-    "resolve_send -> send",
-    "send -> read_items_used",
-    "read_items_used -> delivery_summary",
-    "delivery_summary -> end",
-  ]);
+  assert.deepEqual(edges.slice(0, 2), ["start -> file_recipients", "file_recipients -> send_inputs_wrap"]);
+  assert.deepEqual(edges.slice(-3), ["send -> read_items_used", "read_items_used -> delivery_summary", "delivery_summary -> end"]);
   assert.deepEqual(into("file_recipients"), ["start"]);
-  assert.deepEqual(into("resolve_send"), ["file_recipients"]);
-  assert.deepEqual(into("send"), ["resolve_send"]);
+  assert.deepEqual(into("send_inputs_wrap"), ["file_recipients"]);
+  assert.deepEqual(into("send"), ["resolve_send_branch"]);
 });
 
 test("S4b the filing step declares that it makes no external write, and the send is the flow's one publishing step", () => {
