@@ -3,16 +3,14 @@
 // The outreach pack (@cinatra-ai/email-outreach-agent) cannot embed this flow
 // whole. The application stops a run in front of a publishing step and takes a
 // person's decision there, and it does so only for a step that sits at the top
-// level of the root flow; a send nested in a subflow can never be released. The
-// application serves this package's tool (recipient_records) only to steps
-// that sit directly in a definition that a root flow node of this package
-// references, as copies of this flow's own steps. So the outreach cuts this
-// flow in two:
+// level of the root flow; a send nested in a subflow can never be released. So
+// the outreach cuts this flow in two:
 //
-//   1. an embedded copy that PREPARES the send: start, the filing step, the
-//      read (the generic steps that resolve what the send mails, since
-//      cinatra-ai/cinatra#5107), end. The filing step and every step of the
-//      read are this flow's, the id aside. The end hands on what the read
+//   1. an embedded copy that PREPARES the send: start, the filing (the generic
+//      steps that file one recipient record per recipient, since
+//      cinatra-ai/cinatra#5278), the read (the generic steps that resolve what
+//      the send mails, since cinatra-ai/cinatra#5107), end. Every step of the
+//      filing and of the read is this flow's, the id aside. The end hands on what the read
 //      resolved: the recipients, the emails and the call to action, reached on
 //      the read's ok branch only. The copy has no publishing step, no step that
 //      waits for a person and no model step; its only closing messages are the
@@ -48,7 +46,7 @@ const oas = readJson("cinatra", "oas.json");
 const copy = readJson("tests", "fixtures", "email-outreach-delivery-subflow.json");
 const carried = readJson("tests", "fixtures", "email-outreach-delivery-send.json");
 const own = oas.$referenced_components;
-const { READ_STEPS, CHECKS } = await import("./send-steps-runner.mjs");
+const { READ_STEPS, CHECKS, FILE_STEPS } = await import("./send-steps-runner.mjs");
 
 const PREFIX = "sender-";
 const COPY_ID = "email-delivery-subflow";
@@ -312,19 +310,24 @@ test("the send is carried to the outreach's top level exactly as this flow has i
   assert.equal(carried.id, "send");
 });
 
-test("the copy's filing step and every step of the read are this flow's, the id aside", () => {
-  for (const key of ["file_recipients", ...READ_STEPS]) {
+test("every step of the copy's filing and of its read is this flow's, the id aside", () => {
+  for (const key of [...FILE_STEPS, ...READ_STEPS]) {
     assert.deepStrictEqual(unprefixed(key), own[key], `${key} differs from this flow's`);
   }
 });
 
 test("the copy only prepares: start, filing, the read, end in one road; no publishing step, no step that waits for a person, no model step", () => {
   const steps = copy.$referenced_components;
-  assert.deepEqual(Object.keys(steps), [`${PREFIX}start`, `${PREFIX}file_recipients`, ...READ_STEPS.map((id) => PREFIX + id), `${PREFIX}end`]);
+  assert.deepEqual(Object.keys(steps), [`${PREFIX}start`, ...FILE_STEPS.map((id) => PREFIX + id), ...READ_STEPS.map((id) => PREFIX + id), `${PREFIX}end`]);
   assert.deepEqual(copy.nodes.map(refOf), Object.keys(steps));
   const edges = copy.control_flow_connections.map((e) => `${refOf(e.from_node)}>${e.from_branch ?? ""}>${refOf(e.to_node)}`);
   const p = (id) => PREFIX + id;
-  const expected = [`${p("start")}>>${p("file_recipients")}`, `${p("file_recipients")}>>${p("send_inputs_wrap")}`];
+  // The filing's edges are this flow's own: from the start to its first step, and on to the read or to a refusal's end.
+  const filing = new Set(["start", ...FILE_STEPS]);
+  const expected = oas.control_flow_connections
+    .filter((e) => filing.has(refOf(e.from_node)))
+    .map((e) => `${p(refOf(e.from_node))}>${e.from_branch ?? ""}>${p(refOf(e.to_node))}`);
+  assert.equal(expected.length, 16);
   const after = { send_inputs: "read_send_list", send_list: "read_send_bundle", send_join: "read_send_bodies" };
   const before = { send_inputs: "send_inputs_wrap", send_list: "send_list_wrap", send_join: "send_join_wrap", resolve_send: "resolve_send_wrap" };
   for (const [check] of CHECKS) {

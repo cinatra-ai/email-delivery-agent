@@ -1,6 +1,7 @@
 // Runs the flow's read of what the send mails (cinatra-ai/cinatra#5107; before,
-// the declared module send-contents.mjs) as the runtime wires it, from the step
-// after the filing step to the send: it follows the control and data edges,
+// the declared module send-contents.mjs) and its recipient filing
+// (cinatra-ai/cinatra#5278; before, the declared module recipient-records.mjs)
+// as the runtime wires them: it follows the control and data edges,
 // renders the template steps, runs the extract steps' jq programs with the jq
 // command line tool, takes the branch the mapping names, and answers each host
 // call from a stand-in:
@@ -16,6 +17,11 @@
 //                          allows; an entry the single read refuses answers a null
 //                          text and a reason, an entry past the total answers
 //                          `total-cap`;
+//   objects_save_many      the ready-made records form (extension-objects-port.ts,
+//                          createExtensionObjectsSaveMany): `items` arrives as
+//                          JSON text and is parsed first; a list of 1 to 100
+//                          records, each saved through the objects port's own
+//                          save in order, as { type, data };
 //   run_refuse             the step's sentence, thrown as the refusal the run
 //                          fails with.
 //
@@ -29,6 +35,11 @@
 // (`artifacts.contentRead`). It answers { recipients, emailBodies, callToAction }
 // or throws RunRefused with the sentence the run fails with; a failure of a
 // port's read reaches the caller unchanged, as it fails the read step and the run.
+// `fileRecipients({ input, ports })` has the shape of the removed filing
+// module's call: the input names the list and the campaign; the ports answer
+// the list (`objects.read`) and keep each record (`objects.save`). It answers
+// { ok, filed, skipped } or throws RunRefused with the sentence the run fails
+// with.
 // This file is a helper of the tests, not a test itself.
 
 import assert from "node:assert/strict";
@@ -48,6 +59,16 @@ export const READ_STEPS = Object.freeze([
   "read_send_bundle", "send_join_wrap", "send_join", "send_join_branch", "send_join_refuse", "send_join_refused",
   "read_send_bodies", "resolve_send_wrap", "resolve_send", "resolve_send_branch", "resolve_send_refuse", "resolve_send_refused",
 ]);
+/** The steps of the recipient filing, in their order on the road. */
+export const FILE_STEPS = Object.freeze([
+  "file_ref_wrap", "file_ref", "file_ref_branch", "file_ref_refuse", "file_ref_refused",
+  "read_file_list", "file_list_wrap", "file_list", "file_list_branch", "file_list_refuse", "file_list_refused",
+  "file_recipients",
+]);
+export const RECIPIENT_TYPE = "@cinatra-ai/email:recipient";
+/** The most records one many-save takes (extension-objects-port.ts). */
+export const SAVE_MANY_MAX_ITEMS = 100;
+
 /** The four checks, each with the step its ok branch goes on to. */
 export const CHECKS = Object.freeze([
   ["send_inputs", "read_send_list"],
@@ -251,7 +272,22 @@ async function batchRead(ports, input) {
   return JSON.parse(JSON.stringify({ contents }));
 }
 
-/** The host stand-in: objects_read and the batch content read over the ports, run_refuse as the refusal. */
+/** The many-save's ready-made records form over `ports.objects.save`: every record is checked before the first save. */
+async function saveMany(ports, input) {
+  const items = typeof input.items === "string" ? JSON.parse(input.items) : input.items;
+  assert.ok(Array.isArray(items) && items.length >= 1 && items.length <= SAVE_MANY_MAX_ITEMS, "items is a list of 1 to 100 records");
+  for (const data of items) {
+    assert.ok(data && typeof data === "object" && !Array.isArray(data), "a record is an object");
+    for (const [key, value] of Object.entries(data)) {
+      if (value && typeof value === "object") assert.deepEqual(value, { boundRun: true }, `${key} is the run marker or plain data`);
+    }
+  }
+  const saved = [];
+  for (const data of items) saved.push(await ports.objects.save({ type: input.type, data }));
+  return { type: input.type, saved };
+}
+
+/** The host stand-in: objects_read, the batch content read and the many-save over the ports, run_refuse as the refusal. */
 export function hostOf(ports, calls = []) {
   return async (tool, input) => {
     calls.push({ tool, input });
@@ -261,6 +297,7 @@ export function hostOf(ports, calls = []) {
       return JSON.parse(JSON.stringify({ objectId: input.objectId, type: row?.type, data: row?.data }) ?? "{}");
     }
     if (tool === "artifact_content_read") return batchRead(ports, input);
+    if (tool === "objects_save_many") return saveMany(ports, input);
     throw new Error(`tool ${tool} is not used by the read`);
   };
 }
@@ -291,5 +328,19 @@ export async function sendContents({ input, ports }, calls = []) {
     recipients: r.produced.get("resolve_send.recipients"),
     emailBodies: r.produced.get("resolve_send.emailBodies"),
     callToAction: r.produced.get("resolve_send.callToAction"),
+  };
+}
+
+/** The recipient filing, called as the removed module was called. `calls` collects the host calls. */
+export async function fileRecipients({ input, ports }, calls = []) {
+  const given = { "start.agent_run_id": "run-under-test" };
+  given["start.confirmedRecipientsRef"] = input?.recipientsRef ?? "";
+  given["start.campaignId"] = input?.campaignId ?? "";
+  const r = await trace(hostOf(ports, calls), "file_ref_wrap", ["send_inputs_wrap"], given);
+  return {
+    ok: r.produced.get("file_list.ok"),
+    filed: r.produced.get("file_list.filed"),
+    skipped: r.produced.get("file_list.skipped"),
+    visited: r.visited,
   };
 }
