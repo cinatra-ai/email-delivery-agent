@@ -17,8 +17,8 @@
 //      read's refusal endings, reached only if a run_refuse step did not fail
 //      the run.
 //   2. this flow's send step, carried unchanged to the top level of the
-//      outreach flow, where it is the publishing step: its card rows, its
-//      confirmation and its renderer stay as they are. It takes the three
+//      outreach flow, where it is the publishing step: its card rows and its
+//      confirmation stay as they are, and it names no screen. It takes the three
 //      resolved values from the copy and the campaign, the sender, the two
 //      references and the run from the outreach's own inputs.
 //
@@ -325,7 +325,8 @@ test("the send is carried to the outreach's top level exactly as this flow has i
   assert.deepStrictEqual(cinatra.publishRows, own.send.metadata.cinatra.publishRows);
   assert.ok(cinatra.publishRows.length >= 1);
   assert.deepStrictEqual(cinatra.confirmations, own.send.metadata.cinatra.confirmations);
-  assert.equal(cinatra.renderer, own.send.metadata.cinatra.renderer);
+  assert.equal(Object.hasOwn(cinatra, "renderer"), false);
+  assert.equal(Object.hasOwn(cinatra, "a2uiSurfaceId"), false);
   assert.equal(cinatra.riskClass, "email_send");
   assert.equal(carried.id, "send");
 });

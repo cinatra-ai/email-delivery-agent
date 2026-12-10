@@ -186,6 +186,19 @@ test("the send step is the flow's one publishing step, a top-level node (red: pu
   assert.equal(steps[USED].metadata.cinatra.riskClass, "read_only");
 });
 
+test("the flow names no screen of its own for the send or for the sender field (red: a renderer, a surface id or an input renderer anywhere in the flow)", () => {
+  // The send is shown by the application's publish card from the card rows below, and the sender is a plain input
+  // of the start step that the application draws itself; the flow names no component for either.
+  assert.deepEqual(holders(oas, "renderer"), [], "a component names a renderer");
+  assert.deepEqual(holders(oas, "a2uiSurfaceId"), [], "a component names an A2UI surface");
+  assert.deepEqual(holders(oas, "inputRenderers"), [], "a start step names a renderer for an input");
+  assert.equal(Object.hasOwn(steps[SEND].metadata.cinatra, "renderer"), false, "the send names a renderer");
+  assert.equal(Object.hasOwn(steps[SEND].metadata.cinatra, "a2uiSurfaceId"), false, "the send names an A2UI surface");
+  const start = Object.values(steps).find((c) => c.component_type === "StartNode");
+  assert.equal(Object.hasOwn(start.metadata.cinatra, "inputRenderers"), false, "the start names an input renderer");
+  assert.ok(start.metadata.cinatra.required.includes("senderEmail"), "the sender is not a required input");
+});
+
 test("the flow draws no confirmation of its own (red: a step that waits for a person, a root screen, an approval on the send, or a gate renderer)", () => {
   assert.deepEqual(
     Object.entries(steps).filter(([, c]) => c.component_type === "InputMessageNode").map(([id]) => id),
