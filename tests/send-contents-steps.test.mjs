@@ -163,7 +163,7 @@ async function refusal(promise) {
 }
 
 test("the package declares no send_contents module and no step calls one: the read is the flow's own generic steps", () => {
-  assert.equal(pkg.cinatra.tools.some((t) => t.name === "send_contents"), false);
+  assert.equal((pkg.cinatra.tools ?? []).some((t) => t.name === "send_contents"), false);
   assert.ok(!JSON.stringify(oas).includes("send_contents"), "a step still names send_contents");
   assert.ok(!JSON.stringify(pkg).includes("send-contents"), "the manifest still names the module");
 });
@@ -420,7 +420,7 @@ const oneBundle = (draft) => ({ objectId: BUNDLE_REF, type: BUNDLE.type, data: {
 const ONE_TEXT = "Hello.\n\nBook a call.";
 const onePorts = (list, bundle) => ports({ objects: { [LIST_REF]: list, [BUNDLE_REF]: bundle }, texts: { "a-1": ONE_TEXT } });
 const oneBody = JSON.stringify([{ artifactId: "a-1", representationRevisionId: "r-1" }]);
-const recordsModule = await import(new URL("../cinatra/tools/recipient-records.mjs", import.meta.url));
+const { fileRecipients } = await import("./send-steps-runner.mjs");
 
 test("every place that derives a contact key derives the same one from the same rows", async () => {
   for (const [contactId, recipientId] of KEY_ROWS) {
@@ -455,7 +455,7 @@ test("every place that derives a contact key derives the same one from the same 
         save: async ({ data }) => saved.push(data),
       },
     };
-    await recordsModule.extensionTool({ input: { recipientsRef: "list" }, ports: filingPorts });
+    await fileRecipients({ input: { recipientsRef: "list" }, ports: filingPorts });
     assert.equal(saved[0].contactKey, expected === undefined ? "email:r@example.com" : `contact:${expected}`, label);
   }
 });
@@ -478,7 +478,7 @@ test("a draft with a blank contactId and a valid recipientId reaches the card wi
 
 const runner = await import("./send-steps-runner.mjs");
 
-test("G1 the read is the flow's generic steps: objects_read, the batch artifact_content_read, jq checks and run_refuse; only the filing calls a declared tool", () => {
+test("G1 the read is the flow's generic steps: objects_read, the batch artifact_content_read, jq checks and run_refuse; no step calls a declared tool", () => {
   const steps = oas.$referenced_components;
   const tools = Object.fromEntries(runner.READ_STEPS.filter((id) => steps[id].component_type === "ApiNode").map((id) => [id, steps[id].data.tool]));
   assert.deepEqual(tools, {
@@ -490,9 +490,9 @@ test("G1 the read is the flow's generic steps: objects_read, the batch artifact_
     read_send_bodies: "artifact_content_read",
     resolve_send_refuse: "run_refuse",
   });
-  const calling = Object.values(steps).filter((c) => c.data?.tool === "extension_tool").map((c) => [c.id, c.data.input.name]);
-  assert.deepEqual(calling, [["file_recipients", "recipient_records"]]);
-  assert.deepEqual(pkg.cinatra.tools.map((t) => t.name), ["recipient_records"]);
+  const calling = Object.values(steps).filter((c) => c.data?.tool === "extension_tool").map((c) => c.id);
+  assert.deepEqual(calling, []);
+  assert.equal(Object.hasOwn(pkg.cinatra, "tools"), false);
   for (const [check] of runner.CHECKS) {
     assert.equal(steps[check].component_type, "PluginExtractNode");
     assert.equal(steps[check].llm_config, null, `${check} is not a model step`);

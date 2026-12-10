@@ -68,7 +68,7 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (rel) => JSON.parse(readFileSync(path.join(root, rel), "utf8"));
 const oas = readJson("cinatra/oas.json");
 const pkg = readJson("package.json");
-const { READ_STEPS, CHECKS } = await import("./send-steps-runner.mjs");
+const { READ_STEPS, CHECKS, FILE_STEPS } = await import("./send-steps-runner.mjs");
 
 const refOf = (r) => r?.$component_ref;
 const steps = oas.$referenced_components;
@@ -79,7 +79,10 @@ const edges = (oas.control_flow_connections ?? []).map((e) => ({
   branch: e.from_branch,
 }));
 
+// The filing: generic steps (cinatra-ai/cinatra#5278); FILING is its save, FILE_CHECK the check every road to the
+// send passes (an empty list has nothing to save and goes on to the read).
 const FILING = "file_recipients";
+const FILE_CHECK = "file_list";
 // The read of what the send mails: generic steps (cinatra-ai/cinatra#5107); resolve_send is its last check, whose
 // outputs the send takes, and READ_FIRST the step the filing goes on to.
 const READ = "resolve_send";
@@ -127,7 +130,7 @@ test("the flow is one flat graph whose steps are the ones this suite names", () 
     [],
     "the flow nests a flow, which this suite does not read",
   );
-  assert.deepEqual([...nodeIds].sort(), ["delivery_summary", "end", FILING, ...READ_STEPS, SEND, USED, "start"].sort());
+  assert.deepEqual([...nodeIds].sort(), ["delivery_summary", "end", ...FILE_STEPS, ...READ_STEPS, SEND, USED, "start"].sort());
   assert.equal(steps[FILING].component_type, "ApiNode");
   assert.equal(steps[READ].component_type, "PluginExtractNode");
   for (const id of READ_CALLS) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
@@ -255,19 +258,41 @@ test("the step after the send calls the host's run_decision_items_used with the 
 
 test("the send step is reached only along start, filing, read (red: an edge into the send, the read or the filing from any other step)", () => {
   assert.deepEqual(into(SEND).map((e) => [e.from, e.branch]), [[`${READ}_branch`, "ok"]], "the send has another way in than the read's ok branch");
-  assert.deepEqual(into(READ_FIRST).map((e) => e.from), [FILING], "the read before the send has another way in");
-  assert.deepEqual(into(FILING).map((e) => e.from), ["start"], "the filing before the send has another way in");
-  assert.deepEqual(outOf("start").map((e) => e.to), [FILING], "the run does not begin with the filing step");
+  assert.deepEqual(into(READ_FIRST).map((e) => [e.from, e.branch]).sort(), [[FILING, undefined], [`${FILE_CHECK}_branch`, "none"]].sort(), "the read before the send has another way in");
+  assert.deepEqual(into(FILING).map((e) => [e.from, e.branch]), [[`${FILE_CHECK}_branch`, "ok"]], "the filing's save has another way in");
+  assert.deepEqual(into(FILE_STEPS[0]).map((e) => e.from), ["start"], "the filing before the send has another way in");
+  assert.deepEqual(outOf("start").map((e) => e.to), [FILE_STEPS[0]], "the run does not begin with the filing");
   assert.ok(reach().has(SEND), "the send is not reachable at all");
-  assert.equal(reach(FILING).has(SEND), false, "the send is reachable around the filing step");
+  for (const id of FILE_STEPS.filter((s) => !/_refuse$|_refused$/.test(s) && s !== FILING)) {
+    assert.equal(reach(id).has(SEND), false, `the send is reachable around ${id}`);
+  }
   for (const id of READ_STEPS.filter((s) => !/_refuse$|_refused$/.test(s))) {
     assert.equal(reach(id).has(SEND), false, `the send is reachable around ${id}`);
   }
 });
 
-test("only the read's four checks branch: on ok to the next step, otherwise to a run_refuse; every other step has one way out (red: a second edge out of a step, another branching step, or a check whose refusal goes on)", () => {
+// The filing's two checks branch the same way; the list check has one more way, none (an empty list: nothing to
+// save), which goes on to the read.
+const FILE_CHECKS = [
+  ["file_ref", "read_file_list", {}],
+  ["file_list", FILING, { none: READ_FIRST }],
+];
+
+test("only the filing's two checks and the read's four checks branch: on ok to the next step, otherwise to a run_refuse; every other step has one way out (red: a second edge out of a step, another branching step, or a check whose refusal goes on)", () => {
   const branching = Object.entries(steps).filter(([, c]) => c.component_type === "BranchingNode").map(([id]) => id);
-  assert.deepEqual(branching.sort(), CHECKS.map(([check]) => `${check}_branch`).sort());
+  assert.deepEqual(branching.sort(), [...FILE_CHECKS, ...CHECKS].map(([check]) => `${check}_branch`).sort());
+  for (const [check, onOk, more] of FILE_CHECKS) {
+    const id = `${check}_branch`;
+    assert.deepEqual(steps[id].mapping, { ...Object.fromEntries(Object.keys(more).map((k) => [k, k])), ok: "ok" });
+    assert.deepEqual(
+      outOf(id).map((e) => [e.branch, e.to]).sort(),
+      [["default", `${check}_refuse`], ["ok", onOk], ...Object.entries(more)].sort(),
+      id,
+    );
+    assert.equal(steps[`${check}_refuse`].data.tool, "run_refuse");
+    assert.deepEqual(outOf(`${check}_refuse`).map((e) => e.to), [`${check}_refused`]);
+    assert.deepEqual(outOf(`${check}_refused`).map((e) => e.to), ["end"]);
+  }
   for (const [check, onOk] of CHECKS) {
     const id = `${check}_branch`;
     assert.deepEqual(steps[id].mapping, { ok: "ok" });
@@ -323,7 +348,10 @@ const SEND_STEP_TOOLS = [SEND_TOOL];
 // named by any step but the send step is therefore a name that is not on this
 // list.
 const OTHER_STEP_NAMES = {
-  [FILING]: ["extension_tool", "recipient_records"],
+  file_ref_refuse: ["run_refuse"],
+  read_file_list: ["objects_read"],
+  file_list_refuse: ["run_refuse"],
+  [FILING]: ["objects_save_many"],
   read_send_list: ["objects_read"],
   read_send_bundle: ["objects_read"],
   read_send_bodies: ["artifact_content_read"],

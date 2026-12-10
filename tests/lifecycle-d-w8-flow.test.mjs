@@ -217,11 +217,14 @@ test("(19) the closing statement follows the host read, the host read the send, 
   // message, which runs only if that check's run_refuse step did not fail the run.
   assert.deepEqual(into("send"), ["resolve_send_branch"]);
   assert.ok(hasEdge("resolve_send_branch", "send", "ok"), "the send is not on the read's ok branch");
-  assert.deepEqual(into("send_inputs_wrap"), ["file_recipients"]);
-  assert.deepEqual(into("file_recipients"), ["start"]);
+  // The filing is generic steps (cinatra-ai/cinatra#5278): its save, or its check's branch for a list with nothing to
+  // save, goes on to the read.
+  assert.deepEqual(into("send_inputs_wrap"), ["file_list_branch", "file_recipients"]);
+  assert.deepEqual(into("file_recipients"), ["file_list_branch"]);
+  assert.deepEqual(into("file_ref_wrap"), ["start"]);
   assert.deepEqual(
     into("end"),
-    ["delivery_summary", "resolve_send_refused", "send_inputs_refused", "send_join_refused", "send_list_refused"],
+    ["delivery_summary", "file_list_refused", "file_ref_refused", "resolve_send_refused", "send_inputs_refused", "send_join_refused", "send_list_refused"],
   );
 });
 

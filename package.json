@@ -1,6 +1,6 @@
 {
   "name": "@cinatra-ai/email-delivery-agent",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "license": "Apache-2.0",
   "files": [
     "cinatra"
@@ -51,14 +51,7 @@
     "riskLevel": "low",
     "hasApprovalGates": false,
     "toolAccess": [],
-    "ownerOrgId": null,
-    "tools": [
-      {
-        "name": "recipient_records",
-        "module": "./cinatra/tools/recipient-records.mjs",
-        "embeddable": true
-      }
-    ]
+    "ownerOrgId": null
   },
   "scripts": {
     "test": "node --test tests/*.test.mjs"
