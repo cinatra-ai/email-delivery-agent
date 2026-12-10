@@ -68,7 +68,27 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const readJson = (rel) => JSON.parse(readFileSync(path.join(root, rel), "utf8"));
 const oas = readJson("cinatra/oas.json");
 const pkg = readJson("package.json");
-const { READ_STEPS, CHECKS, FILE_STEPS } = await import("./send-steps-runner.mjs");
+
+/** The steps of the recipient filing, in their order on the road. */
+const FILE_STEPS = Object.freeze([
+  "file_ref_wrap", "file_ref", "file_ref_branch", "file_ref_refuse", "file_ref_refused",
+  "read_file_list", "file_list_wrap", "file_list", "file_list_branch", "file_list_refuse", "file_list_refused",
+  "file_recipients",
+]);
+/** The steps of the read, in their order on the road. */
+const READ_STEPS = Object.freeze([
+  "send_inputs_wrap", "send_inputs", "send_inputs_branch", "send_inputs_refuse", "send_inputs_refused",
+  "read_send_list", "send_list_wrap", "send_list", "send_list_branch", "send_list_refuse", "send_list_refused",
+  "read_send_bundle", "send_join_wrap", "send_join", "send_join_branch", "send_join_refuse", "send_join_refused",
+  "read_send_bodies", "resolve_send_wrap", "resolve_send", "resolve_send_branch", "resolve_send_refuse", "resolve_send_refused",
+]);
+/** The four checks, each with the step its ok branch goes on to. */
+const CHECKS = Object.freeze([
+  ["send_inputs", "read_send_list"],
+  ["send_list", "read_send_bundle"],
+  ["send_join", "read_send_bodies"],
+  ["resolve_send", "send"],
+]);
 
 const refOf = (r) => r?.$component_ref;
 const steps = oas.$referenced_components;
