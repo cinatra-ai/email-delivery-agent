@@ -697,6 +697,23 @@ test("a run without a call to action is refused before the card", async () => {
   }
 });
 
+test("a call to action the calling agent hands in reaches the send, and the start's own default ends the run with the plain refusal, nothing read", async () => {
+  const declared = [oas, refs.start].map((owner) => owner.inputs.find((input) => input.title === "callToAction"));
+  for (const input of declared) {
+    const given = { ...fullInput(), callToAction: input.default };
+    assert.equal(given.callToAction, "");
+    const p = ports();
+    assert.equal(
+      await refusal(call(given, p)),
+      "CALL_TO_ACTION_MISSING: The run names no call to action, so the publish card cannot show the call to action of the emails.",
+    );
+    assert.deepEqual(p.reads, []);
+  }
+  // Hidden from the person, the input is still the flow's own, so a value the caller gives takes the default's place.
+  assert.ok(refs.start.metadata.cinatra.hidden.includes("callToAction"));
+  assert.equal((await call(fullInput())).callToAction, CALL_TO_ACTION);
+});
+
 test("a body that is not mailed need not carry the call to action", async () => {
   assert.ok(!TEXTS["a-3"].includes(CALL_TO_ACTION));
   assert.equal((await call(fullInput())).callToAction, CALL_TO_ACTION);
