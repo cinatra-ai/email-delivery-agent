@@ -397,7 +397,7 @@ test("no step of the copy, and no step of this flow or of the carried send, name
     return dangling(flow);
   };
   const start = (flow) => flow.$referenced_components[`${PREFIX}start`];
-  assert.match(left((f) => start(f).metadata.cinatra.required.push("senderEmail")).join(), /required names senderEmail/);
+  assert.match(left((f) => (start(f).metadata.cinatra.required = ["senderEmail"])).join(), /required names senderEmail/);
   assert.match(left((f) => (start(f).metadata.cinatra.inputRenderers = { senderEmail: "x" })).join(), /inputRenderers names senderEmail/);
   assert.match(left((f) => start(f).metadata.cinatra.hidden.push("senderEmail")).join(), /hidden names senderEmail/);
   assert.match(left((f) => (start(f).metadata.cinatra.inputTitles = { senderEmail: "x" })).join(), /inputTitles names senderEmail/);
@@ -409,8 +409,8 @@ test("no step of the copy, and no step of this flow or of the carried send, name
 test("the start's metadata names only the copy's own inputs", () => {
   const start = copy.$referenced_components[`${PREFIX}start`];
   const meta = start.metadata.cinatra;
-  assert.deepStrictEqual(meta.required, ["callToAction"]);
-  assert.deepStrictEqual(meta.hidden, ["agent_run_id", "confirmedRecipientsRef", "approvedDraftBundleRef", "campaignId", "emailBodies"]);
+  assert.equal(Object.hasOwn(meta, "required"), false, "the copy asks a person for an input");
+  assert.deepStrictEqual(meta.hidden, ["agent_run_id", "confirmedRecipientsRef", "approvedDraftBundleRef", "campaignId", "emailBodies", "callToAction"]);
   assert.equal(Object.hasOwn(meta, "inputRenderers"), false);
   assert.ok(!JSON.stringify(start).includes("senderEmail"), "the copy's start still names senderEmail");
   assert.ok(!JSON.stringify(copy.inputs).includes("senderEmail"), "the copy's inputs still name senderEmail");

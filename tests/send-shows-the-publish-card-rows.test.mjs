@@ -31,9 +31,10 @@
 // rows of the released decision: the item from the Emails row, the address and
 // the subject from the Recipients line that names the item's artifact id, the
 // text from the item's revision. The From row is the run's sender, from the
-// start node. No value the card shows has an empty default: a run without it
-// does not start, and a run whose bodies are not the drafts' bodies ends at the
-// read step, so no run reaches an empty or a different card.
+// start node. The sender has no default: a run without it does not start. The
+// bodies and the call to action come from the calling agent and default to
+// empty: a run without one of them, or whose bodies are not the drafts' bodies,
+// ends at the read step, so no run reaches an empty or a different card.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -182,15 +183,14 @@ test("the card's rows and the send's references trace to one source (red: a row 
   }
 });
 
-test("no input a person types has a default, and the bodies' only default is the empty list, so a run without them never reaches the card (red: an empty default on a card value, or a non-empty default on the bodies)", () => {
+test("no input a person types has a default, and the bodies and the call to action default to empty only, so a run without them never reaches the card (red: a default on the sender, or another default on a value the calling agent hands in)", () => {
   for (const owner of [oas, refs.start]) {
-    for (const name of ["senderEmail", "callToAction"]) {
-      assert.equal(Object.hasOwn(inputOf(owner, name), "default"), false, `${name} has a default`);
-    }
-    // The bodies are hidden and come from the parent flow. A hidden input without a default is refused by the host's
-    // check for a hidden input with no default, so the flow and its start step both declare the empty list; the read step then
-    // refuses a run that hands in no bodies, before the card.
+    assert.equal(Object.hasOwn(inputOf(owner, "senderEmail"), "default"), false, "senderEmail has a default");
+    // The bodies and the call to action are hidden and come from the parent flow. A hidden input without a default is
+    // refused by the host's check for a hidden input with no default, so the flow and its start step both declare the
+    // empty value; the read step then refuses a run that hands in no bodies or no call to action, before the card.
     assert.deepEqual(inputOf(owner, "emailBodies").default, [], "the bodies' default is not the empty list");
+    assert.equal(inputOf(owner, "callToAction").default, "", "the call to action's default is not the empty text");
   }
   for (const name of ROW_INPUTS) {
     assert.equal(Object.hasOwn(inputOf(refs[SEND], name), "default"), false, `the send step's ${name} has a default`);
@@ -206,10 +206,10 @@ test("no input a person types has a default, and the bodies' only default is the
   }
   for (const name of ["emailBodies", "callToAction"]) assert.equal(Object.hasOwn(inputOf(refs[READ_IN], name), "default"), false, `the read's ${name} has a default`);
   assert.deepEqual(refs[`${READ}_branch`].mapping, { ok: "ok" });
-  // The run form requires the values a person types; the bodies come from the parent and are hidden.
+  // The run form asks only for the value a person types; what the parent hands in is hidden.
   const { required, hidden } = refs.start.metadata.cinatra;
-  assert.deepEqual([...required].sort(), ["callToAction", "senderEmail"]);
-  assert.ok(hidden.includes("emailBodies"));
+  assert.deepEqual(required, ["senderEmail"]);
+  for (const name of ["emailBodies", "callToAction"]) assert.ok(hidden.includes(name), `${name} is not hidden`);
 });
 
 test("the card's values are typed for their rows", () => {
