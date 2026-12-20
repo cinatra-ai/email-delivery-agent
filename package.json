@@ -41,6 +41,10 @@
       {
         "primitive": "run_decision_items_used",
         "requirement": "required"
+      },
+      {
+        "primitive": "email_sender_addresses_list",
+        "requirement": "required"
       }
     ],
     "packageType": "agent",
@@ -49,7 +53,7 @@
     "sourceVersionId": "14875cc4-d56b-4995-ac53-56efbe33daf0",
     "sourceVersionNumber": 1,
     "riskLevel": "low",
-    "hasApprovalGates": false,
+    "hasApprovalGates": true,
     "toolAccess": [],
     "ownerOrgId": null
   },

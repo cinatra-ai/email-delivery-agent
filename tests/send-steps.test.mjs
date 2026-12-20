@@ -1523,19 +1523,22 @@ test("G5 the white space trimmed is JavaScript's, the text passes through the te
     assert.match(program, /then \.data\.confirmedRecipients elif \(\.data\.recipients \| type\) == "array" then \.data\.recipients else \[\] end/);
   });
 
-  test("D4 the road: start, the reference check, the read, the list check, then the save or (no records) the read in front of the send; each refusal ends the run", () => {
+  test("D4 the road: start, the sender check, the reference check, the read, the list check, then the save or (no records) the read in front of the send; each refusal ends the run", () => {
     const edges = oas.control_flow_connections.map((e) => `${e.from_node.$component_ref}>${e.from_branch ?? ""}>${e.to_node.$component_ref}`);
     for (const edge of [
-      "start>>file_ref_wrap", "file_ref_wrap>>file_ref", "file_ref>>file_ref_branch",
+      "start>>sender_given_wrap", "sender_branch>ok>file_ref_wrap", "file_ref_wrap>>file_ref", "file_ref>>file_ref_branch",
       "file_ref_branch>ok>read_file_list", "file_ref_branch>default>file_ref_refuse", "file_ref_refuse>>file_ref_refused", "file_ref_refused>>end",
       "read_file_list>>file_list_wrap", "file_list_wrap>>file_list", "file_list>>file_list_branch",
       "file_list_branch>ok>file_recipients", "file_list_branch>none>send_inputs_wrap", "file_list_branch>default>file_list_refuse",
       "file_list_refuse>>file_list_refused", "file_list_refused>>end", "file_recipients>>send_inputs_wrap",
     ]) assert.ok(edges.includes(edge), edge);
     assert.deepEqual(steps.file_list_branch.mapping, { none: "none", ok: "ok" });
+    // The sender's steps (cinatra-ai/cinatra#6461) come right after the start, then the filing's.
     const ids = oas.nodes.map((n) => n.$component_ref);
-    assert.deepEqual(ids.slice(1, 1 + FILE_STEPS.length), [...FILE_STEPS]);
-    assert.equal(ids[1 + FILE_STEPS.length], READ_STEPS[0]);
+    const first = ids.indexOf(FILE_STEPS[0]);
+    assert.ok(ids.slice(1, first).every((id) => id.startsWith("sender_")), "a step other than the sender's sits between the start and the filing");
+    assert.deepEqual(ids.slice(first, first + FILE_STEPS.length), [...FILE_STEPS]);
+    assert.equal(ids[first + FILE_STEPS.length], READ_STEPS[0]);
   });
 
   // ---- the behaviour, case by case ----
