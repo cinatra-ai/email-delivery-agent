@@ -47,6 +47,7 @@ const SENTENCE = {
   empty: `No connected mailbox has a sending address, ${TAIL}`,
   toomany: `There are more sending addresses than the choice can show, ${TAIL}`,
   none: `No sending address was picked, ${TAIL}`,
+  badGiven: `The sender the run was started with is not one email address, ${TAIL}`,
 };
 const ITEMS = [
   { id: "ada@example.test", title: "Ada <ada@example.test>", detail: "ada@example.test" },
@@ -179,6 +180,16 @@ test("without a sender, the choice offers the addresses the email connector list
   assert.deepEqual(world.calls, [TOOL]);
   assert.deepEqual(world.shown.sender_gate.senders, ITEMS);
   assert.equal(sender, "team@example.test");
+});
+
+test("a handed-in sender that is not one address ends the run before the filing, and no pick replaces it", () => {
+  for (const given of ["not-an-address", "ada@example.test\nBcc: evil@attacker.test", "ada@example.test, team@example.test", "a@b@example.test", "@example.test"]) {
+    const { at, refused, world } = run({ given, tool: answerOf(ITEMS), choice: FIRST });
+    assert.equal(at, "sender_refuse", JSON.stringify(given));
+    assert.equal(refused, SENTENCE.badGiven, JSON.stringify(given));
+    assert.deepEqual(world.calls, ["run_refuse"], `${JSON.stringify(given)}: the addresses were read or the choice shown`);
+    assert.deepEqual(world.shown, {});
+  }
 });
 
 test("a blank sender counts as none", () => {
