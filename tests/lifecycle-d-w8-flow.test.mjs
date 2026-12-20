@@ -221,10 +221,13 @@ test("(19) the closing statement follows the host read, the host read the send, 
   // save, goes on to the read.
   assert.deepEqual(into("send_inputs_wrap"), ["file_list_branch", "file_recipients"]);
   assert.deepEqual(into("file_recipients"), ["file_list_branch"]);
-  assert.deepEqual(into("file_ref_wrap"), ["start"]);
+  // The filing follows the sender check's ok branch (cinatra-ai/cinatra#6461), which the start reaches first.
+  assert.deepEqual(into("file_ref_wrap"), ["sender_branch"]);
+  assert.ok(hasEdge("sender_branch", "file_ref_wrap", "ok"), "the filing is not on the sender check's ok branch");
+  assert.deepEqual(into("sender_given_wrap"), ["start"]);
   assert.deepEqual(
     into("end"),
-    ["delivery_summary", "file_list_refused", "file_ref_refused", "resolve_send_refused", "send_inputs_refused", "send_join_refused", "send_list_refused"],
+    ["delivery_summary", "file_list_refused", "file_ref_refused", "resolve_send_refused", "send_inputs_refused", "send_join_refused", "send_list_refused", "sender_refused"],
   );
 });
 

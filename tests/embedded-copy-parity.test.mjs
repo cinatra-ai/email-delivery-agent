@@ -68,6 +68,12 @@ const CHECKS = Object.freeze([
   ["resolve_send", "send"],
 ]);
 
+/** The steps that settle the sender (cinatra-ai/cinatra#6461), in their order on the road. */
+const SENDER_STEPS = Object.freeze([
+  "sender_given_wrap", "sender_given", "sender_given_branch", "sender_list", "sender_rows_wrap", "sender_rows",
+  "sender_rows_branch", "sender_gate", "sender_wrap", "sender_value", "sender_branch", "sender_refuse", "sender_refused",
+]);
+
 const PREFIX = "sender-";
 const COPY_ID = "email-delivery-subflow";
 const clone = (value) => structuredClone(value);
@@ -194,6 +200,23 @@ const DIFFERENCES = [
     why: "The host's answer after the send belongs with the carried send, not with the copy; the copy ends once the send is prepared.",
     apply: omitEndOutput(output),
   })),
+  {
+    name: "omit-steps sender",
+    why: "The outreach picks the sender itself and hands it to the carried send; the copy settles no sender, so it starts with the filing. The start goes straight on to the filing, as the sender check's ok branch does here.",
+    apply(flow) {
+      const at = flow.control_flow_connections.findIndex((e) => refOf(e.from_node) === "start");
+      assert.equal(refOf(flow.control_flow_connections[at]?.to_node), SENDER_STEPS[0], "the start no longer goes on to the sender check");
+      const onOk = flow.control_flow_connections.find((e) => refOf(e.from_node) === "sender_branch" && e.from_branch === "ok");
+      assert.equal(refOf(onOk?.to_node), "file_ref_wrap", "the sender check no longer goes on to the filing");
+      for (const step of SENDER_STEPS) omitStep(step)(flow);
+      flow.control_flow_connections.splice(at, 0, {
+        component_type: "ControlFlowEdge",
+        name: "start_to_file_ref_wrap",
+        from_node: { $component_ref: "start" },
+        to_node: { $component_ref: "file_ref_wrap" },
+      });
+    },
+  },
   {
     name: "omit-input start senderEmail",
     why: "Only the send takes the sender; the copy prepares the recipients and the emails and needs none. The input leaves every place that names it.",
@@ -344,10 +367,12 @@ test("the copy only prepares: start, filing, the read, end in one road; no publi
   const edges = copy.control_flow_connections.map((e) => `${refOf(e.from_node)}>${e.from_branch ?? ""}>${refOf(e.to_node)}`);
   const p = (id) => PREFIX + id;
   // The filing's edges are this flow's own: from the start to its first step, and on to the read or to a refusal's end.
-  const filing = new Set(["start", ...FILE_STEPS]);
+  // Here the start goes on to the sender check first, whose ok branch goes on to the filing; the copy settles no sender.
+  const filing = new Set(FILE_STEPS);
   const expected = oas.control_flow_connections
     .filter((e) => filing.has(refOf(e.from_node)))
     .map((e) => `${p(refOf(e.from_node))}>${e.from_branch ?? ""}>${p(refOf(e.to_node))}`);
+  expected.push(`${p("start")}>>${p("file_ref_wrap")}`);
   assert.equal(expected.length, 16);
   const after = { send_inputs: "read_send_list", send_list: "read_send_bundle", send_join: "read_send_bodies" };
   const before = { send_inputs: "send_inputs_wrap", send_list: "send_list_wrap", send_join: "send_join_wrap", resolve_send: "resolve_send_wrap" };
@@ -417,6 +442,6 @@ test("the start's metadata names only the copy's own inputs", () => {
 });
 
 test("the named differences are the whole list, each with a reason", () => {
-  assert.equal(DIFFERENCES.length, 15);
+  assert.equal(DIFFERENCES.length, 16);
   for (const difference of DIFFERENCES) assert.ok(difference.why.trim().length > 0, difference.name);
 });

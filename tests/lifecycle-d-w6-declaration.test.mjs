@@ -82,18 +82,24 @@ test("6a — a consumer edge produces nothing and binds nothing", () => {
 });
 
 // The send is an external write: the application stops the run in front of it
-// and shows its publish card, so the agent keeps no pause of its own.
-test("6a — the agent declares no pause of its own; the publish card holds the send", () => {
-  assert.equal(cinatra.hasApprovalGates, false);
-  assert.deepEqual(approvalNodes(oas), []);
+// and shows its publish card; no step of the flow approves the send. The flow's
+// one pause of its own is an input step: the choice of the sending address,
+// reached only when the calling agent handed in no sender (cinatra-ai/cinatra#6461).
+test("6a — the publish card holds the send; the agent's one pause is the sender choice, an input step", () => {
   assert.equal(components.send.metadata.cinatra.publishes, true);
+  assert.equal(components.send.metadata.cinatra.requiresApproval, false);
+  assert.deepEqual(approvalNodes(oas), ["sender_gate"]);
+  assert.equal(components.sender_gate.component_type, "InputMessageNode");
+  assert.equal(components.sender_gate.metadata.cinatra.choice.rowsFrom, "senders");
+  assert.equal(cinatra.hasApprovalGates, true);
 });
 
 // 6d — every pause an agent has is declared and every declared pause exists.
 // The send renderer is the screen the send step carries, not a hold: the run
 // never stops on it, so declaring it as a pause promised a stop that never
-// comes. The flow has no pause of its own, so it declares none.
-test("6d — the declared pauses are exactly the pauses the flow has: none", () => {
+// comes. The one pause is the sender choice, which the application draws from
+// the choice it declares; the flow lists no screen of its own.
+test("6d — the declared pauses are exactly the pauses the flow has: the sender choice", () => {
   assert.equal(Object.hasOwn(oas.metadata.cinatra, "hitlScreens"), false);
-  assert.deepEqual(approvalNodes(oas), []);
+  assert.deepEqual(approvalNodes(oas), ["sender_gate"]);
 });

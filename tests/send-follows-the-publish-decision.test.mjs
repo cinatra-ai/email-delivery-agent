@@ -13,13 +13,15 @@
 // that rule, over cinatra/oas.json:
 //
 //   1. The send step is the flow's one publishing step, a top-level node, and
-//      the flow draws no confirmation of its own: no step waits for a person,
-//      no root screen is listed and the send step asks for no approval of its
-//      own.
-//   2. The send step is reached only along the one path start, filing, read,
-//      send, and only on the ok branch of the read's last check; the read's
-//      four checks are the only steps that branch, each to its next step on ok
-//      and otherwise to a run_refuse that ends the run (cinatra-ai/cinatra#5107);
+//      the flow draws no confirmation of its own: no root screen is listed and
+//      the send step asks for no approval of its own. The one step that waits
+//      for a person is an input step, the choice of the sending address, reached
+//      only when the calling agent handed in no sender (cinatra-ai/cinatra#6461).
+//   2. The send step is reached only along the one path start, sender check,
+//      filing, read, send, and only on the ok branch of the read's last check;
+//      the read's four checks are the only steps after the sender check that
+//      branch, each to its next step on ok and otherwise to a run_refuse that
+//      ends the run (cinatra-ai/cinatra#5107);
 //      after the send the host read and then the closing statement run. The
 //      send is the flow's one model step: every step in front of it is a
 //      model-free passthrough call, template, jq check or branch, so a run
@@ -82,6 +84,11 @@ const READ_STEPS = Object.freeze([
   "read_send_bundle", "send_join_wrap", "send_join", "send_join_branch", "send_join_refuse", "send_join_refused",
   "read_send_bodies", "resolve_send_wrap", "resolve_send", "resolve_send_branch", "resolve_send_refuse", "resolve_send_refused",
 ]);
+/** The steps that settle the sender (cinatra-ai/cinatra#6461), in their order on the road. */
+const SENDER_STEPS = Object.freeze([
+  "sender_given_wrap", "sender_given", "sender_given_branch", "sender_list", "sender_rows_wrap", "sender_rows",
+  "sender_rows_branch", "sender_gate", "sender_wrap", "sender_value", "sender_branch", "sender_refuse", "sender_refused",
+]);
 /** The four checks, each with the step its ok branch goes on to. */
 const CHECKS = Object.freeze([
   ["send_inputs", "read_send_list"],
@@ -113,6 +120,7 @@ const SUMMARY = "delivery_summary";
 const USED = "read_items_used";
 const SEND_TOOL = "email_send";
 const HOST_READ = "run_decision_items_used";
+const SENDER_READ = "email_sender_addresses_list";
 const FORMER_SEND_TOOLS = ["email_outreach_send_initial_start", "email_outreach_send_initial_status", "email_outreach_send_initial_cancel"];
 
 const into = (id) => edges.filter((e) => e.to === id);
@@ -150,7 +158,7 @@ test("the flow is one flat graph whose steps are the ones this suite names", () 
     [],
     "the flow nests a flow, which this suite does not read",
   );
-  assert.deepEqual([...nodeIds].sort(), ["delivery_summary", "end", ...FILE_STEPS, ...READ_STEPS, SEND, USED, "start"].sort());
+  assert.deepEqual([...nodeIds].sort(), ["delivery_summary", "end", ...SENDER_STEPS, ...FILE_STEPS, ...READ_STEPS, SEND, USED, "start"].sort());
   assert.equal(steps[FILING].component_type, "ApiNode");
   assert.equal(steps[READ].component_type, "PluginExtractNode");
   for (const id of READ_CALLS) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
@@ -186,9 +194,9 @@ test("the send step is the flow's one publishing step, a top-level node (red: pu
   assert.equal(steps[USED].metadata.cinatra.riskClass, "read_only");
 });
 
-test("the flow names no screen of its own for the send or for the sender field (red: a renderer, a surface id or an input renderer anywhere in the flow)", () => {
-  // The send is shown by the application's publish card from the card rows below, and the sender is a plain input
-  // of the start step that the application draws itself; the flow names no component for either.
+test("the flow names no screen of its own for the send or for the sender choice (red: a renderer, a surface id or an input renderer anywhere in the flow)", () => {
+  // The send is shown by the application's publish card from the card rows below, and the sender choice is drawn by
+  // the application from the choice it declares; the flow names no component for either.
   assert.deepEqual(holders(oas, "renderer"), [], "a component names a renderer");
   assert.deepEqual(holders(oas, "a2uiSurfaceId"), [], "a component names an A2UI surface");
   assert.deepEqual(holders(oas, "inputRenderers"), [], "a start step names a renderer for an input");
@@ -196,21 +204,24 @@ test("the flow names no screen of its own for the send or for the sender field (
   assert.equal(Object.hasOwn(steps[SEND].metadata.cinatra, "a2uiSurfaceId"), false, "the send names an A2UI surface");
   const start = Object.values(steps).find((c) => c.component_type === "StartNode");
   assert.equal(Object.hasOwn(start.metadata.cinatra, "inputRenderers"), false, "the start names an input renderer");
-  assert.ok(start.metadata.cinatra.required.includes("senderEmail"), "the sender is not a required input");
+  // The sender is handed in by the calling agent, else picked in the flow's own choice: no start input is asked.
+  assert.equal(Object.hasOwn(start.metadata.cinatra, "required"), false, "the start asks a person for an input");
+  assert.ok(start.metadata.cinatra.hidden.includes("senderEmail"), "the sender is not a hidden input");
 });
 
-test("the flow draws no confirmation of its own (red: a step that waits for a person, a root screen, an approval on the send, or a gate renderer)", () => {
+test("the flow draws no confirmation of its own; its one pause is the sender choice, an input step (red: another step that waits for a person, a root screen, an approval on the send, or a gate renderer)", () => {
   assert.deepEqual(
     Object.entries(steps).filter(([, c]) => c.component_type === "InputMessageNode").map(([id]) => id),
-    [],
-    "a step of the flow waits for a person",
+    ["sender_gate"],
+    "another step of the flow waits for a person",
   );
+  assert.equal(steps.sender_gate.metadata.cinatra.choice.rowsFrom, "senders", "the sender pause is no choice");
   assert.equal(Object.hasOwn(oas.metadata?.cinatra ?? {}, "hitlScreens"), false, "the flow lists a screen of its own");
   assert.equal(steps[SEND].metadata.cinatra.requiresApproval, false);
   assert.deepEqual(holders(oas, "gateRenderer"), [], "a component names a gate renderer");
   assert.deepEqual(holders(oas, "x-renderer"), [], "a schema selects a renderer of its own");
   assert.deepEqual(holders(oas, "inputMessageSchema"), [], "a component carries a confirmation form");
-  assert.deepEqual(holders(oas, "requiresApproval").filter((c) => c.requiresApproval !== false), []);
+  assert.deepEqual(holders(oas, "requiresApproval").filter((c) => c.requiresApproval !== false), [steps.sender_gate.metadata.cinatra]);
 });
 
 test("the send step declares no confirmations list of its own, as the fleet's publishing model steps (red: a confirmations key anywhere)", () => {
@@ -226,7 +237,7 @@ test("the send step declares no confirmations list of its own, as the fleet's pu
 const dataEdgesInto = (step, input) =>
   (oas.data_flow_connections ?? []).filter((e) => refOf(e.destination_node) === step && e.destination_input === input);
 const SEND_INPUTS = {
-  senderEmail: "start.senderEmail",
+  senderEmail: "sender_value.senderEmail",
   recipients: "resolve_send.recipients",
   emailBodies: "resolve_send.emailBodies",
   callToAction: "resolve_send.callToAction",
@@ -289,12 +300,15 @@ test("the step after the send calls the host's run_decision_items_used with the 
   assert.deepEqual(Object.keys(used.outputs[1].json_schema.items.properties), ["artifactId", "representationRevisionId", "used", "usedAt"]);
 });
 
-test("the send step is reached only along start, filing, read (red: an edge into the send, the read or the filing from any other step)", () => {
+test("the send step is reached only along start, sender check, filing, read (red: an edge into the send, the read or the filing from any other step)", () => {
   assert.deepEqual(into(SEND).map((e) => [e.from, e.branch]), [[`${READ}_branch`, "ok"]], "the send has another way in than the read's ok branch");
   assert.deepEqual(into(READ_FIRST).map((e) => [e.from, e.branch]).sort(), [[FILING, undefined], [`${FILE_CHECK}_branch`, "none"]].sort(), "the read before the send has another way in");
   assert.deepEqual(into(FILING).map((e) => [e.from, e.branch]), [[`${FILE_CHECK}_branch`, "ok"]], "the filing's save has another way in");
-  assert.deepEqual(into(FILE_STEPS[0]).map((e) => e.from), ["start"], "the filing before the send has another way in");
-  assert.deepEqual(outOf("start").map((e) => e.to), [FILE_STEPS[0]], "the run does not begin with the filing");
+  assert.deepEqual(into(FILE_STEPS[0]).map((e) => [e.from, e.branch]), [["sender_branch", "ok"]], "the filing before the send has another way in");
+  assert.deepEqual(outOf("start").map((e) => e.to), [SENDER_STEPS[0]], "the run does not begin with the sender check");
+  for (const id of ["sender_given_wrap", "sender_given", "sender_given_branch", "sender_wrap", "sender_value", "sender_branch"]) {
+    assert.equal(reach(id).has(SEND), false, `the send is reachable around ${id}`);
+  }
   assert.ok(reach().has(SEND), "the send is not reachable at all");
   for (const id of FILE_STEPS.filter((s) => !/_refuse$|_refused$/.test(s) && s !== FILING)) {
     assert.equal(reach(id).has(SEND), false, `the send is reachable around ${id}`);
@@ -311,9 +325,23 @@ const FILE_CHECKS = [
   ["file_list", FILING, { none: READ_FIRST }],
 ];
 
-test("only the filing's two checks and the read's four checks branch: on ok to the next step, otherwise to a run_refuse; every other step has one way out (red: a second edge out of a step, another branching step, or a check whose refusal goes on)", () => {
+// The sender's three branches (cinatra-ai/cinatra#6461): a handed-in sender skips the read and the choice, rows to
+// offer go to the choice, and the settled sender goes on to the filing, else to a run_refuse.
+const SENDER_BRANCHES = {
+  sender_given_branch: [["default", "sender_list"], ["given", "sender_wrap"]],
+  sender_rows_branch: [["default", "sender_wrap"], ["pick", "sender_gate"]],
+  sender_branch: [["default", "sender_refuse"], ["ok", FILE_STEPS[0]]],
+};
+
+test("only the sender's three branches, the filing's two checks and the read's four checks branch: on ok to the next step, otherwise to a run_refuse; every other step has one way out (red: a second edge out of a step, another branching step, or a check whose refusal goes on)", () => {
   const branching = Object.entries(steps).filter(([, c]) => c.component_type === "BranchingNode").map(([id]) => id);
-  assert.deepEqual(branching.sort(), [...FILE_CHECKS, ...CHECKS].map(([check]) => `${check}_branch`).sort());
+  assert.deepEqual(branching.sort(), [...Object.keys(SENDER_BRANCHES), ...[...FILE_CHECKS, ...CHECKS].map(([check]) => `${check}_branch`)].sort());
+  for (const [id, ways] of Object.entries(SENDER_BRANCHES)) {
+    assert.deepEqual(outOf(id).map((e) => [e.branch, e.to]).sort(), ways, id);
+  }
+  assert.equal(steps.sender_refuse.data.tool, "run_refuse");
+  assert.deepEqual(outOf("sender_refuse").map((e) => e.to), ["sender_refused"]);
+  assert.deepEqual(outOf("sender_refused").map((e) => e.to), ["end"]);
   for (const [check, onOk, more] of FILE_CHECKS) {
     const id = `${check}_branch`;
     assert.deepEqual(steps[id].mapping, { ...Object.fromEntries(Object.keys(more).map((k) => [k, k])), ok: "ok" });
@@ -381,6 +409,8 @@ const SEND_STEP_TOOLS = [SEND_TOOL];
 // named by any step but the send step is therefore a name that is not on this
 // list.
 const OTHER_STEP_NAMES = {
+  sender_list: [SENDER_READ],
+  sender_refuse: ["run_refuse"],
   file_ref_refuse: ["run_refuse"],
   read_file_list: ["objects_read"],
   file_list_refuse: ["run_refuse"],
@@ -396,9 +426,9 @@ test("the send step names email_send and no other tool (red: any other snake_cas
   assert.deepEqual(namesIn(steps[SEND]), SEND_STEP_TOOLS);
 });
 
-test("the manifest consumes exactly email_send and run_decision_items_used, and declares the email connector (red: a primitive consumed and not called, or the former send start)", () => {
+test("the manifest consumes exactly email_send, the email connector's sender read and run_decision_items_used, and declares the email connector (red: a primitive consumed and not called, or the former send start)", () => {
   const consumed = (pkg.cinatra.consumes ?? []).map((c) => c.primitive).sort();
-  assert.deepEqual(consumed, [SEND_TOOL, HOST_READ].sort());
+  assert.deepEqual(consumed, [SEND_TOOL, SENDER_READ, HOST_READ].sort());
   const connector = pkg.cinatra.dependencies.filter((d) => d.kind === "connector");
   assert.deepEqual(connector.map((d) => [d.packageName, d.edgeType, d.requirement]), [["@cinatra-ai/email-connector", "runtime", "required"]]);
 });
@@ -462,7 +492,7 @@ test("the send is the one model step and declares email_send alone; no other ste
     .filter(([, c]) => /\/api\/llm-bridge\b/.test(String(c.url ?? "")))
     .map(([id]) => id);
   assert.deepEqual(modelSteps, [SEND]);
-  for (const id of [FILING, ...READ_CALLS, USED]) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
+  for (const id of [FILING, ...READ_CALLS, USED, "sender_list"]) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
   assert.equal(Object.values(steps).filter((c) => c.id === SEND).length, 1, "two steps share the send step's id");
 });
 

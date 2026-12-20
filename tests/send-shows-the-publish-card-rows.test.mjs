@@ -91,17 +91,17 @@ test("the send step declares the four rows, From, Recipients, Emails and Call to
 });
 
 // The card shows what the send mails because one value feeds both: each row's
-// input is an input of the send step, fed by one data edge from the start node
-// or the read step, and the host fills each email_send call of the send step
+// input is an input of the send step, fed by one data edge from the sender check
+// (cinatra-ai/cinatra#6461) or the read step, and the host fills each email_send call of the send step
 // from those rows of the released decision. The model of the send step names
 // only the item of each call.
 const ROW_SOURCES = {
-  senderEmail: "start.senderEmail",
+  senderEmail: "sender_value.senderEmail",
   recipients: `${READ}.recipients`,
   emailBodies: `${READ}.emailBodies`,
   callToAction: `${READ}.callToAction`,
 };
-test("every row is a value the send step takes from the start node or the read step (red: a row fed from another step, or a row over no input of the send)", () => {
+test("every row is a value the send step takes from the sender check or the read step (red: a row fed from another step, or a row over no input of the send)", () => {
   const send = refs[SEND];
   assert.equal(send.url, "{{CINATRA_BASE_URL}}/api/llm-bridge", "the card sits on a step that is not the model send step");
   const shown = send.metadata.cinatra.publishRows.map((row) => row.input);
@@ -149,8 +149,9 @@ test("no row shows an internal identifier (red: a row over the campaign, a refer
 });
 
 test("the card's rows and the send's references trace to one source (red: a row fed from the start node past the read step, or the read step and the send reading different references)", () => {
-  // The From row is the run's sender.
-  assert.equal(sourceOf(SEND, "senderEmail"), "start.senderEmail");
+  // The From row is the run's sender: the one the calling agent handed in, else the one the person picked, as the
+  // sender check settled it (cinatra-ai/cinatra#6461).
+  assert.equal(sourceOf(SEND, "senderEmail"), "sender_value.senderEmail");
   // The Recipients, Emails and Call to action rows come from the read step only.
   assert.equal(sourceOf(SEND, "recipients"), `${READ}.recipients`);
   assert.equal(sourceOf(SEND, "emailBodies"), `${READ}.emailBodies`);
@@ -183,9 +184,11 @@ test("the card's rows and the send's references trace to one source (red: a row 
   }
 });
 
-test("no input a person types has a default, and the bodies and the call to action default to empty only, so a run without them never reaches the card (red: a default on the sender, or another default on a value the calling agent hands in)", () => {
+test("the sender, the bodies and the call to action default to empty only, so a run without bodies or a call to action never reaches the card, and a run without a sender asks for one first (red: another default on a value the calling agent hands in)", () => {
   for (const owner of [oas, refs.start]) {
-    assert.equal(Object.hasOwn(inputOf(owner, "senderEmail"), "default"), false, "senderEmail has a default");
+    // The sender is hidden and handed in by the calling agent; empty, the flow's own choice asks the person
+    // (cinatra-ai/cinatra#6461), and the sender check refuses a run that settles none, before the card.
+    assert.equal(inputOf(owner, "senderEmail").default, "", "the sender's default is not the empty text");
     // The bodies and the call to action are hidden and come from the parent flow. A hidden input without a default is
     // refused by the host's check for a hidden input with no default, so the flow and its start step both declare the
     // empty value; the read step then refuses a run that hands in no bodies or no call to action, before the card.
@@ -206,10 +209,11 @@ test("no input a person types has a default, and the bodies and the call to acti
   }
   for (const name of ["emailBodies", "callToAction"]) assert.equal(Object.hasOwn(inputOf(refs[READ_IN], name), "default"), false, `the read's ${name} has a default`);
   assert.deepEqual(refs[`${READ}_branch`].mapping, { ok: "ok" });
-  // The run form asks only for the value a person types; what the parent hands in is hidden.
+  // The run form asks for nothing: what the parent hands in is hidden, and a missing sender is asked by the flow's
+  // own choice (cinatra-ai/cinatra#6461).
   const { required, hidden } = refs.start.metadata.cinatra;
-  assert.deepEqual(required, ["senderEmail"]);
-  for (const name of ["emailBodies", "callToAction"]) assert.ok(hidden.includes(name), `${name} is not hidden`);
+  assert.equal(required, undefined);
+  for (const name of ["senderEmail", "emailBodies", "callToAction"]) assert.ok(hidden.includes(name), `${name} is not hidden`);
 });
 
 test("the card's values are typed for their rows", () => {
