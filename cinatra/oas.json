@@ -3809,9 +3809,8 @@
       "outputs": [
         {
           "title": "items",
-          "type": "array",
-          "default": [],
-          "description": "One row for every address the person may send from, as the email connector answered them: the address as the id, the title (\"Name <address>\" or the address) and the address as the detail."
+          "default": null,
+          "description": "One row for every address the person may send from, as the email connector answered them: the address as the id, the title (\"Name <address>\" or the address) and the address as the detail. An answer without an items list leaves null, which the row check reads as a failed read."
         },
         {
           "title": "total",
@@ -3823,8 +3822,17 @@
         "cinatra": {
           "riskClass": "read_only",
           "requiresApproval": false,
+          "optional": {
+            "tolerates": [
+              "could_not_run"
+            ],
+            "defaults": {
+              "items": null
+            },
+            "reason": "A read of the sending addresses that could not run leaves no items list, which the row check reads as a failed read; the run then ends with that sentence."
+          },
           "packageName": "@cinatra-ai/email-delivery-agent",
-          "description": "Reads the addresses the person may send from through the email connector's read tool email_sender_addresses_list, called by this step without a model. It writes nothing. Its rows are checked by sender_rows; an answer that is not a list ends the run with a plain sentence before anything is filed."
+          "description": "Reads the addresses the person may send from through the email connector's read tool email_sender_addresses_list, called by this step without a model. It writes nothing. Its rows are checked by sender_rows; an answer that is not a list ends the run with a plain sentence before anything is filed. A call that could not run is tolerated (metadata.cinatra.optional): the run goes on with no items list, which the row check reads as a failed read."
         }
       }
     },
