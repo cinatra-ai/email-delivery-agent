@@ -54,6 +54,8 @@ const ITEMS = [
   { id: "team@example.test", title: "team@example.test", detail: "team@example.test" },
 ];
 const answerOf = (items) => ({ items, total: Array.isArray(items) ? items.length : 0 });
+/** A call of the read that could not run (the passthrough road did not answer, or answered an error). */
+const COULD_NOT_RUN = Symbol("could not run");
 const picked = (...rows) => JSON.stringify({ selected: rows.map(([id, title]) => ({ id, title })) });
 
 const TEMPLATE_SLOT = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*tojson\s*\|\s*replace\('`',\s*'\\\\u0060'\)\s*\}\}/g;
@@ -123,7 +125,15 @@ function run({ given = "", tool, choice } = {}) {
       if (data.tool === "run_refuse") return { at: id, refused: data.input.sentence, world };
       assert.equal(data.tool, TOOL, `the run calls ${data.tool} before the filing`);
       assert.deepEqual(data.input, {});
-      const answer = tool ?? {};
+      // A call that could not run raises in the runtime. A step its agent declared optional (metadata.cinatra.optional,
+      // cinatra-ai/cinatra#6415) is wrapped by the application at load time: the run goes on with the declared
+      // defaults. Any other step ends the run at the call.
+      let answer = tool ?? {};
+      if (answer === COULD_NOT_RUN) {
+        const declared = step.metadata?.cinatra?.optional;
+        if (!declared?.tolerates?.includes("could_not_run")) return { at: id, stopped: true, world };
+        answer = { ...declared.defaults };
+      }
       for (const o of step.outputs) outputs[o.title] = Object.hasOwn(answer, o.title) ? answer[o.title] : o.default;
     } else if (step.component_type === "PluginTemplateNode") {
       outputs = { output: renderTemplate(step, inputs) };
@@ -222,7 +232,9 @@ test("no address to offer or an answer of the wrong shape: the choice is not sho
   for (const [label, tool, sentence] of [
     ["empty", answerOf([]), SENTENCE.empty],
     ["no valid row", answerOf([{ id: "not an address", title: "x", detail: "x" }]), SENTENCE.empty],
-    ["no rows in the answer", {}, SENTENCE.empty],
+    ["no items list in the answer", {}, SENTENCE.failed],
+    ["only a total", { total: 2 }, SENTENCE.failed],
+    ["null", { items: null, total: 0 }, SENTENCE.failed],
     ["not a list", { items: { id: "ada@example.test" } }, SENTENCE.failed],
   ]) {
     const { at, refused, world } = run({ tool });
@@ -231,6 +243,32 @@ test("no address to offer or an answer of the wrong shape: the choice is not sho
     assert.equal(refused, sentence, label);
   }
   assert.deepEqual([...reachable("sender_refuse")].sort(), ["end", "sender_refuse", "sender_refused"]);
+});
+
+test("a call of the read that could not run is tolerated: the run goes on with no items list and ends with the failed-read sentence, before the choice and the filing", () => {
+  const { at, refused, stopped, world } = run({ tool: COULD_NOT_RUN });
+  assert.equal(stopped, undefined);
+  assert.equal(at, "sender_refuse");
+  assert.equal(refused, SENTENCE.failed);
+  assert.deepEqual(world.calls, [TOOL, "run_refuse"]);
+  assert.equal(world.shown.sender_gate, undefined);
+  // What the read declares (metadata.cinatra.optional, the agent's own statement for its own step): the one kind
+  // of failure it tolerates and the default the next step receives, which that step reads as a failed read.
+  const declared = refs.sender_list.metadata.cinatra.optional;
+  assert.deepEqual(declared.tolerates, ["could_not_run"]);
+  assert.deepEqual(declared.defaults, { items: null });
+  assert.equal(typeof declared.reason, "string");
+  assert.ok(declared.reason.length >= 1 && declared.reason.length <= 200);
+  assert.deepEqual(Object.keys(declared).sort(), ["defaults", "reason", "tolerates"]);
+  assert.equal(refs.sender_list.metadata.cinatra.riskClass, "read_only");
+  assert.notEqual(refs.sender_list.metadata.cinatra.publishes, true);
+  assert.deepEqual(oas.control_flow_connections.filter((e) => refOf(e.from_node) === "sender_list").map((e) => [e.from_branch ?? null, refOf(e.to_node)]), [[null, "sender_rows_wrap"]]);
+  // The default is an output the read declares, without a type that rules it out: a failed read is no list.
+  const items = refs.sender_list.outputs.find((o) => o.title === "items");
+  assert.ok(Object.hasOwn(items, "default") && items.default === null);
+  assert.equal(items.type, undefined);
+  // It is the only step that may fail without stopping the run.
+  assert.deepEqual(Object.entries(refs).filter(([, step]) => step.metadata?.cinatra?.optional !== undefined).map(([id]) => id), ["sender_list"]);
 });
 
 test("rows the choice can offer are kept, each address once and in the read's order", () => {
