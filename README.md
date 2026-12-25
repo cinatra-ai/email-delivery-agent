@@ -1,6 +1,6 @@
 # Email Delivery Agent
 
-The final send step of an outreach campaign. Connect your mailbox in workspace settings and install this agent from the marketplace, then invoke it (directly, or from the Email Outreach Agent, which embeds the preparing steps and keeps the send at its top level) with an approved draft bundle, a confirmed recipient list, a campaign ID and, optionally, the sender address. After you decide on the publish card, a model step hands each approved email once to the email connector's `email_send` by its ids; the host fills address, subject and text from the card. The agent then reports, from the host's record, how many emails were handed to the mail connector and how many were not sent. Handed over is not delivered. A decline ends the run before anything is sent.
+The final send step of an outreach campaign. Connect your mailbox in workspace settings and install this agent from the marketplace, then invoke it (directly, or from the Email Outreach Agent, which embeds the preparing steps and keeps the send at its top level) with an approved draft bundle, a confirmed recipient list, a campaign ID and, optionally, the sender address. Before the send, one test email goes out: you type one address, allow the test on its own publish card, and the first approved email is sent there with "[Test] " before its subject. You then say whether it arrived and is right. Only that answer opens the send card, which lists every email; the other emails are not test-sent, so read them there. After you decide on the send card, a model step hands each approved email once to the email connector's `email_send` by its ids; the host fills address, subject and text from the card. The agent then reports, from the host's record, how many emails were handed to the mail connector and how many were not sent. Handed over is not delivered. A decline on either card, a test address that is not one email address, a test email that was not handed over, or the answer that it is not right ends the run before anything goes to the recipients.
 
 ## Works with
 
@@ -9,6 +9,7 @@ The final send step of an outreach campaign. Connect your mailbox in workspace s
 
 ## Capabilities
 
+- Send a test of the first approved email to one address you type, and open the send card only after you say that the test arrived and is right
 - Send an approved outreach campaign after you decide on the application's publish card, which shows the sending mailbox, the recipients with each subject, the emails and the call to action
 - Ask for the sender only when the calling agent hands in none: it reads the addresses you may send from through the email connector and offers them as a choice; a handed-in sender must be one email address, or the run ends with a plain sentence before anything is filed
 - Send through one model step that is given only the two ids of each approved email; it never sees a body

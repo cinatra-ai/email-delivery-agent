@@ -1,8 +1,16 @@
 // The real send cannot be confirmed in a run in which no test email was sent.
 // The send card stands in front of the step `send`, so a run that cannot reach
-// `send` cannot show it. Reads the control-flow graph: with the test cut out at
-// any one of its points, `send` must be out of reach.
+// `send` cannot show it. Two readings of the flow (cinatra-ai/cinatra#4860):
+//   - the control-flow graph: with the test cut out at any one of its points,
+//     `send` must be out of reach;
+//   - the steps of the test email run with real values, from the ok branch of the
+//     read to the send or to a refusal: the template steps rendered in the one
+//     slot form they use, the jq programs run with the jq command line tool (a
+//     program error or null leaves the output at its default), the typed address
+//     and the picked answer given as the application sends them, and the host's
+//     record of the test send given by each case.
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
@@ -54,5 +62,209 @@ test("the steps say which email is the test and where the others are listed", ()
     const text = nodes[step].metadata.cinatra.description;
     assert.match(text, /the first approved email/);
     assert.match(text, /listed on the send card/);
+  }
+  assert.match(nodes.test_confirm_gate.metadata.cinatra.choice.question, /It is the first approved email, with "\[Test\] " before its subject\./);
+});
+
+// --- the steps run with real values --------------------------------------------
+
+const RUN_ID = "run-1";
+const RECIPIENTS = [
+  { artifactId: "a-1", name: "Ada", email: "ada@example.test", company: "One", subject: "First \`subject\`" },
+  { artifactId: "a-2", name: "Ben", email: "ben@example.test", company: "Two", subject: "Second" },
+];
+const BODIES = RECIPIENTS.map((r, i) => ({
+  artifactId: r.artifactId, representationRevisionId: `r-${i + 1}`, contactId: `c-${i + 1}`, recipientEmail: r.email, subject: r.subject,
+}));
+const SENTENCE = {
+  noAddress: "No test address was given, so nothing is sent.",
+  badAddress: "The test address is not one email address, so nothing is sent.",
+  noEmail: "The approved emails of this run could not be checked, so nothing is sent.",
+  notHanded: "The test email was not handed to the mail connector, so nothing is sent.",
+  notRight: "The test email was not confirmed as right, so nothing is sent to the recipients.",
+};
+const record = (used) => ({ decisionUsedWhole: false, items: [{ artifactId: "a-1", representationRevisionId: "r-1", used }] });
+const picked = (...rows) => JSON.stringify({ selected: rows.map(({ id, title }) => ({ id, title })) });
+const RIGHT = { id: "right", title: "The test email arrived and is right" };
+const WRONG = { id: "wrong", title: "It did not arrive or is not right" };
+
+const TEMPLATE_SLOT = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*tojson\s*\|\s*replace\('\`',\s*'\\\\u0060'\)\s*\}\}/g;
+
+function renderTemplate(step, inputs) {
+  if (/\{\{|\{%|\{#/.test(step.template.replace(TEMPLATE_SLOT, ""))) throw new Error(`${step.id}: a template form this trace does not render`);
+  return step.template.replace(TEMPLATE_SLOT, (_, name) => JSON.stringify(inputs[name] ?? null).replace(/\`/g, "\\u0060"));
+}
+
+function extract(step, text) {
+  assert.equal(text.includes("\`\`\`"), false, `${step.id} is given a code fence`);
+  const outputs = {};
+  for (const output of step.outputs) {
+    let answer = null;
+    try {
+      answer = JSON.parse(execFileSync("jq", ["-c", step.output_values[output.title]], { input: text, encoding: "utf8", stdio: ["pipe", "pipe", "ignore"] }));
+    } catch {
+      answer = null;
+    }
+    outputs[output.title] = answer === null ? output.default : answer;
+  }
+  return outputs;
+}
+
+/**
+ * Runs the steps from the read's ok branch until the send or a refusal. `cards`
+ * lists the publishing steps whose card the run shows; the person allows each one
+ * but a test card the case declines, and a decline ends the run in front of the step.
+ */
+function run({ address, answer, items = record(true), recipients = RECIPIENTS, bodies = BODIES, declineTest = false }) {
+  const values = new Map([
+    ["start.agent_run_id", RUN_ID], ["sender_value.senderEmail", "ops@example.test"],
+    ["resolve_send.recipients", recipients], ["resolve_send.emailBodies", bodies], ["resolve_send.callToAction", "Book a call."],
+  ]);
+  const seen = { cards: [], shown: {}, given: {} };
+  const inputsOf = (id) => {
+    const out = {};
+    for (const input of nodes[id].inputs ?? []) {
+      const from = flow.data_flow_connections.filter((e) => e.destination_node.$component_ref === id && e.destination_input === input.title);
+      assert.ok(from.length <= 1, `${id}.${input.title} has more than one source`);
+      const key = from[0] && `${from[0].source_node.$component_ref}.${from[0].source_output}`;
+      if (key && values.has(key)) out[input.title] = values.get(key);
+      else if (Object.hasOwn(input, "default")) out[input.title] = input.default;
+      else assert.fail(`${id}.${input.title} has no value on this path`);
+    }
+    return out;
+  };
+  const next = (id, branch) => {
+    const to = edges.filter((e) => e.from === id && e.branch === branch);
+    assert.equal(to.length, 1, `${id} has ${to.length} next steps`);
+    return to[0].to;
+  };
+  let id = next("resolve_send_branch", "ok");
+  for (let guard = 0; guard < 30; guard += 1) {
+    const step = nodes[id];
+    const inputs = inputsOf(id);
+    seen.given[id] = inputs;
+    let outputs = {};
+    let branch = null;
+    if (step.metadata.cinatra.publishes === true) {
+      seen.cards.push(id);
+      if (id === "send") return { at: id, ...seen };
+      if (declineTest) return { at: id, declined: true, ...seen };
+      outputs = { answer: "Each approved test email was tried once." };
+    } else if (step.component_type === "InputMessageNode") {
+      seen.shown[id] = inputs;
+      const typed = { test_address_gate: address, test_confirm_gate: answer }[id];
+      assert.equal(typeof typed, "string", `the run pauses at ${id}, but this case gives no answer there`);
+      outputs = { [step.outputs[0].title]: typed };
+    } else if (step.component_type === "PluginTemplateNode") {
+      outputs = { output: renderTemplate(step, inputs) };
+    } else if (step.component_type === "PluginExtractNode") {
+      outputs = extract(step, inputs.text);
+    } else if (step.component_type === "BranchingNode") {
+      branch = Object.hasOwn(step.mapping, inputs.verdict) ? step.mapping[inputs.verdict] : "default";
+    } else if (step.data?.tool === "run_refuse") {
+      return { at: id, refused: inputs.sentence, ...seen };
+    } else {
+      assert.equal(step.data?.tool, "run_decision_items_used", `step ${id} is not modelled by this suite`);
+      outputs = items;
+    }
+    for (const [name, value] of Object.entries(outputs)) values.set(`${id}.${name}`, value);
+    id = next(id, branch);
+  }
+  return assert.fail("the run reaches neither the send nor a refusal");
+}
+
+test("a good address, a test email handed over and the answer that it is right: the test card comes first, then the send card with every email", () => {
+  const r = run({ address: "  me@example.test ", answer: picked(RIGHT) });
+  assert.equal(r.at, "send");
+  assert.deepEqual(r.cards, ["test_send", "send"]);
+  // The test card: the first approved email only, to the typed address, from the sender of the real send.
+  assert.deepEqual(r.given.test_send, {
+    senderEmail: "ops@example.test",
+    recipients: [{ artifactId: "a-1", email: "me@example.test", subject: "[Test] First \`subject\`" }],
+    emailBodies: [{ artifactId: "a-1", representationRevisionId: "r-1" }],
+  });
+  assert.deepEqual(r.shown.test_confirm_gate.testAnswers.map(({ id, title }) => ({ id, title })), [RIGHT, WRONG]);
+  // The send card shows what the read resolved, untouched by the test.
+  assert.deepEqual(r.given.send, { senderEmail: "ops@example.test", recipients: RECIPIENTS, emailBodies: BODIES, callToAction: "Book a call." });
+});
+
+test("a bad address, two addresses or none ends the run before any card", () => {
+  for (const [address, sentence] of [
+    ["not-an-address", SENTENCE.badAddress],
+    ["a@b@example.test", SENTENCE.badAddress],
+    ["@example.test", SENTENCE.badAddress],
+    ["me@", SENTENCE.badAddress],
+    ["me@example.test, you@example.test", SENTENCE.badAddress],
+    ["me@example.test you@example.test", SENTENCE.badAddress],
+    ["me@example.test,you", SENTENCE.badAddress],
+    ["me@example.test;you", SENTENCE.badAddress],
+    ["me@example.test\nBcc: you", SENTENCE.badAddress],
+    ["Me <me@example.test>", SENTENCE.badAddress],
+    ["", SENTENCE.noAddress],
+    [" \t", SENTENCE.noAddress],
+    ["[Approved by operator]", SENTENCE.noAddress],
+  ]) {
+    const r = run({ address });
+    assert.deepEqual([r.at, r.refused, r.cards], ["test_address_refuse", sentence, []], JSON.stringify(address));
+  }
+});
+
+test("a declined test card ends the run before the send card", () => {
+  const r = run({ address: "me@example.test", declineTest: true });
+  assert.deepEqual([r.at, r.declined, r.cards], ["test_send", true, ["test_send"]]);
+});
+
+test("a test email the host did not record as handed over ends the run before the question and the send card", () => {
+  const one = record(true).items[0];
+  for (const items of [
+    record(false),
+    { decisionUsedWhole: true, items: record(false).items },
+    { decisionUsedWhole: false, items: [] },
+    { decisionUsedWhole: false, items: [{ ...one, used: "true" }] },
+    { decisionUsedWhole: false, items: [one, one] },
+    { decisionUsedWhole: false, items: [null] },
+    { decisionUsedWhole: false, items: null },
+  ]) {
+    const r = run({ address: "me@example.test", items });
+    assert.deepEqual([r.at, r.refused, r.cards], ["test_sent_refuse", SENTENCE.notHanded, ["test_send"]], JSON.stringify(items));
+    assert.equal(r.shown.test_confirm_gate, undefined);
+  }
+});
+
+test("the answer that the test email is not right, no answer or one that cannot be read ends the run before the send card", () => {
+  for (const answer of [
+    picked(WRONG),
+    picked(RIGHT, WRONG),
+    picked({ id: "wrong", title: RIGHT.title }),
+    picked({ id: "Right", title: RIGHT.title }),
+    picked(),
+    "",
+    "right",
+    "[Approved by operator]",
+    "not json",
+    JSON.stringify({ selected: "right" }),
+    JSON.stringify(["right"]),
+  ]) {
+    const r = run({ address: "me@example.test", answer });
+    assert.deepEqual([r.at, r.refused, r.cards], ["test_confirm_refuse", SENTENCE.notRight, ["test_send"]], JSON.stringify(answer));
+  }
+});
+
+test("no approved email, or a first email whose two lists do not name the same item, ends the run before any card", () => {
+  for (const [recipients, bodies] of [
+    [[], []],
+    [RECIPIENTS, []],
+    [[], BODIES],
+    [RECIPIENTS, [BODIES[1], BODIES[0]]],
+  ]) {
+    const r = run({ address: "me@example.test", recipients, bodies });
+    assert.deepEqual([r.at, r.refused, r.cards], ["test_address_refuse", SENTENCE.noEmail, []]);
+  }
+});
+
+test("each refusal of the test email leads only to its closing message and the end", () => {
+  for (const check of ["test_address", "test_sent", "test_confirm"]) {
+    assert.deepEqual(edges.filter((e) => e.from === `${check}_refuse`).map((e) => e.to), [`${check}_refused`]);
+    assert.deepEqual(edges.filter((e) => e.from === `${check}_refused`).map((e) => e.to), ["end"]);
   }
 });

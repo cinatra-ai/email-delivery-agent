@@ -3,7 +3,7 @@
   "component_type": "Flow",
   "id": "email-delivery-flow",
   "name": "Email Delivery Agent",
-  "description": "Owner-controlled email delivery. Sending an email is an external write, so the application holds the send step until a person decides on its publish card: the card shows the rows the send step declares (the sending mailbox, the recipients, the emails and the call to action), and the run reaches the send only after the person chose to send; a decline ends the run before the send. The flow draws no confirmation of its own. A filing step files one recipient record per confirmed recipient, and a read step resolves the approved draft bundle and the confirmed recipient list into the recipients and the email bodies the send mails, which are the values the card shows. The send is the flow's one model step: its model is given only the two ids of each approved email and calls the email connector's email_send once for each, and the host fills each call's address, subject and text from the released decision. A fixed passthrough step then reads from the host which approved emails were handed to the mail connector, and the run ends with plain sentences on those counts; handed over is not delivered.",
+  "description": "Owner-controlled email delivery. Sending an email is an external write, so the application holds each of the flow's two sending steps until a person decides on its publish card. The first is the test: the person types one address, and the first approved email goes there with \"[Test] \" before its subject. The flow then reads from the host whether the test email was handed to the mail connector and asks whether it arrived and is right; a bad address, a decline, a test email that was not handed over or any other answer ends the run, so the real send cannot be confirmed in a run without a test email. The other emails are not test-sent. The second is the real send: its card shows the rows the send step declares (the sending mailbox, the recipients, the emails and the call to action), and the run reaches the send only after the person chose to send; a decline ends the run before the send. The flow draws no confirmation of the send of its own. A filing step files one recipient record per confirmed recipient, and a read step resolves the approved draft bundle and the confirmed recipient list into the recipients and the email bodies the send mails, which are the values the card shows. Each of the two sends is a model step, and the flow has no other: its model is given only the two ids of each approved email and calls the email connector's email_send once for each, and the host fills each call's address, subject and text from the released decision. A fixed passthrough step then reads from the host which approved emails were handed to the mail connector, and the run ends with plain sentences on those counts; handed over is not delivered.",
   "metadata": {
     "cinatra": {
       "type": "flow",
@@ -3935,7 +3935,7 @@
         "cinatra": {
           "riskClass": "read_only",
           "requiresApproval": false,
-          "description": "ok goes on to send, the publishing step; every other verdict goes to resolve_send_refuse, which fails the run with the check's sentence before the publish card."
+          "description": "ok goes on to the test email (test_address_gate), and only after it to send; every other verdict goes to resolve_send_refuse, which fails the run with the check's sentence before the publish card."
         }
       },
       "inputs": [
@@ -4161,7 +4161,7 @@
             "email_send"
           ],
           "packageName": "@cinatra-ai/email-delivery-agent",
-          "description": "The flow's one publishing step: a model step on the model bridge (/api/llm-bridge) that calls the email connector's email_send once for each approved email. Sending an email is an external write, so the application stops the run in front of this step and shows its publish card with the four rows declared here (From, Recipients, Emails, Call to action); the run reaches the step only after the person chose to send, and a decline ends the run before this step, so nothing is sent. The step's inputs all come by data edges from the start node (the sender) and from the read step (the recipients, the emails, the call to action), and the application copies every input into the publish decision. The model is given only the artifact id and the revision id of each approved email (the user text renders those two members of each entry of emailBodies and nothing else), and it passes only those two to email_send. The host fills each call's address and subject from the Recipients line that carries the call's artifact id and its text from that revision, all from the released decision; it refuses a call that carries a recipient, a subject or a body, a call for an item the card did not show, and a second call for one item. The step declares its one tool in metadata.cinatra.tools: the model is offered email_send and no other tool, and the application uses the person's released decision only for a step that declares the tool it calls. The step's answer is one neutral line; the step after it reads from the host which items were handed to the mail connector."
+          "description": "The real send, the second of the flow's two publishing steps (the first is test_send); the run comes here only after the person said that the test email arrived and is right. It is a model step on the model bridge (/api/llm-bridge) that calls the email connector's email_send once for each approved email. Sending an email is an external write, so the application stops the run in front of this step and shows its publish card with the four rows declared here (From, Recipients, Emails, Call to action); the run reaches the step only after the person chose to send, and a decline ends the run before this step, so nothing is sent. The step's inputs all come by data edges from the start node (the sender) and from the read step (the recipients, the emails, the call to action), and the application copies every input into the publish decision. The model is given only the artifact id and the revision id of each approved email (the user text renders those two members of each entry of emailBodies and nothing else), and it passes only those two to email_send. The host fills each call's address and subject from the Recipients line that carries the call's artifact id and its text from that revision, all from the released decision; it refuses a call that carries a recipient, a subject or a body, a call for an item the card did not show, and a second call for one item. The step declares its one tool in metadata.cinatra.tools: the model is offered email_send and no other tool, and the application uses the person's released decision only for a step that declares the tool it calls. The step's answer is one neutral line; the step after it reads from the host which items were handed to the mail connector."
         }
       }
     },
@@ -4541,7 +4541,7 @@
           "requiresApproval": true,
           "autoSkipWhenInputsPresent": false,
           "surfaceGateInputs": true,
-          "description": "The one input pause of this flow, reached only when the calling agent handed in no sender: it offers the addresses the person may send from, and the one picked is the From of the send. It approves nothing: the send is still held by the application's publish card. The application draws this step from the choice it declares.",
+          "description": "An input pause, reached only when the calling agent handed in no sender: it offers the addresses the person may send from, and the one picked is the From of the send. It approves nothing: the send is still held by the application's publish card. The application draws this step from the choice it declares.",
           "choice": {
             "rowsFrom": "senders",
             "selection": "one",
@@ -4750,16 +4750,15 @@
         "cinatra": {
           "riskClass": "read_only",
           "requiresApproval": true,
-          "a2uiSurfaceId": "email-delivery:test-address:input",
           "autoSkipWhenInputsPresent": false,
-          "description": "Type the one email address the test email goes to. The test sends one email only: the first approved email of the list. The other emails are not test-sent; they are listed on the send card that follows the test. It goes out after you allow it on the publish card that follows.",
+          "description": "Type the one email address the test email goes to. The test sends one email only: the first approved email of the list, after you allow it on the publish card that follows. The other emails are not test-sent; they are listed on the send card, which opens only after you say that the test email is right.",
           "inputMessageSchema": {
             "type": "object",
             "properties": {
               "userResponse": {
                 "type": "string",
                 "title": "Test address",
-                "description": "The one email address that receives the test emails.",
+                "description": "The one email address that receives the test email.",
                 "x-required": true
               }
             },
@@ -4979,15 +4978,15 @@
         {
           "title": "senderEmail",
           "type": "string",
-          "description": "The mailbox the test emails are sent from, as the person picked it from the sending addresses of the connected mailboxes (from_picked); the publish card shows it as From, and the host fills each call's sender from it"
+          "description": "The mailbox the test email is sent from, as the sender check settled it (sender_value), the same one the real send uses; the publish card shows it as From"
         },
         {
           "title": "recipients",
           "type": "array",
-          "description": "One line per test email, in the order of the Emails list: the artifact id of its reviewed body, the typed test address and the subject the email is sent with (its subject prefixed with \"[Test] \"). The host fills the address and the subject of each email_send call from the line that carries the call's artifact id. When the workspace's development-mode recipient override is on, the email pipeline mails the override address instead, which the card does not show",
+          "description": "One line, for the test email: the artifact id of the first approved email, the typed test address and the subject the test email is sent with (the email's subject with \"[Test] \" before it). The host fills the address and the subject of the email_send call from the line that carries the call's artifact id. When the workspace's development-mode recipient override is on, the email pipeline mails the override address instead, which the card does not show",
           "json_schema": {
             "type": "array",
-            "maxItems": 50,
+            "maxItems": 1,
             "minItems": 1,
             "items": {
               "type": "object",
@@ -5008,10 +5007,10 @@
         {
           "title": "emailBodies",
           "type": "array",
-          "description": "The reviewed email bodies the test send mails: per email its artifact revision, in the order handed in. The publish card's Emails row shows this list. The model is given only the two ids of each entry and calls email_send once per entry with them; the host fills the text of the call from that revision and refuses a call for an item the card did not show",
+          "description": "The approved email the test sends, one artifact revision: the first of the list the real send mails. The publish card's Email row shows it. The model is given only the two ids and calls email_send once with them; the host fills the text of the call from that revision and refuses a call for an item the card did not show",
           "json_schema": {
             "type": "array",
-            "maxItems": 50,
+            "maxItems": 1,
             "minItems": 1,
             "items": {
               "type": "object",
@@ -5051,7 +5050,7 @@
             },
             {
               "kind": "list",
-              "label": "Test emails",
+              "label": "Test email",
               "input": "recipients",
               "columns": [
                 {
@@ -5066,7 +5065,7 @@
             },
             {
               "kind": "artifacts",
-              "label": "Emails",
+              "label": "Email",
               "input": "emailBodies"
             }
           ],
@@ -5074,7 +5073,7 @@
             "email_send"
           ],
           "packageName": "@cinatra-ai/email-delivery-agent",
-          "description": "The test send, a publishing step with its own release card. The test sends one email only: the first approved email of the list. The other emails are not test-sent; they are listed on the send card that follows the test. Limit: a fault in the text of a later email is not seen in the test. A decline ends the run, so the send card is never reached."
+          "description": "The test send, a publishing step with its own release card. The test sends one email only: the first approved email of the list, with \"[Test] \" before its subject. The other emails are not test-sent; they are listed on the send card that follows the test. Limit: a fault in the text of a later email is not seen in the test. A decline ends the run, so the send card is never reached."
         }
       }
     },
@@ -5222,7 +5221,7 @@
       "output_values": {
         "verdict": "if ((.items | type) == \"array\" and (.items | length) == 1 and (.items[0] | type) == \"object\" and .items[0].used == true) then \"ok\" else \"refused\" end",
         "sentence": "if ((.items | type) == \"array\" and (.items | length) == 1 and (.items[0] | type) == \"object\" and .items[0].used == true) then \"\" else \"The test email was not handed to the mail connector, so nothing is sent.\" end",
-        "rows": "if ((.items | type) == \"array\" and (.items | length) == 1 and (.items[0] | type) == \"object\" and .items[0].used == true) then [{id: \"right\", title: \"The test email arrived and is right\", detail: \"Go on to the send card, which lists every email.\"}, {id: \"wrong\", title: \"It did not arrive or is not right\", detail: \"End this run. Nothing is sent.\"}] else [] end"
+        "rows": "if ((.items | type) == \"array\" and (.items | length) == 1 and (.items[0] | type) == \"object\" and .items[0].used == true) then [{id: \"right\", title: \"The test email arrived and is right\", detail: \"Go on to the send card, which lists every email.\"}, {id: \"wrong\", title: \"It did not arrive or is not right\", detail: \"End this run. Nothing is sent to the recipients.\"}] else [] end"
       },
       "llm_config": null,
       "retry": false,
@@ -5318,7 +5317,7 @@
     "test_confirm_gate": {
       "component_type": "InputMessageNode",
       "id": "test_confirm_gate",
-      "name": "The test email arrived and is right",
+      "name": "Check the test email",
       "inputs": [
         {
           "title": "testAnswers",
@@ -5336,12 +5335,12 @@
           "requiresApproval": true,
           "autoSkipWhenInputsPresent": false,
           "surfaceGateInputs": true,
-          "description": "The person says that the test email arrived and is right. The test sends one email only: the first approved email of the list. The other emails are not test-sent; they are listed on the send card that follows the test. Without that answer the run ends before the send card. It does not approve the send: the send is still held by its own publish card.",
+          "description": "The person says whether the test email arrived and is right. The test sends one email only: the first approved email of the list. The other emails are not test-sent; they are listed on the send card that follows the test. Without the answer that it is right the run ends before the send card. The answer does not approve the send: the send is still held by its own publish card.",
           "choice": {
             "rowsFrom": "testAnswers",
             "selection": "one",
             "minSelected": 1,
-            "question": "Did the test email arrive, and is it right?",
+            "question": "Did the test email arrive, and is it right? It is the first approved email, with \"[Test] \" before its subject.",
             "submitLabel": "Continue",
             "emptyText": "There is no answer to pick.",
             "errorText": "The answers could not be shown, so none can be picked."
@@ -5414,7 +5413,7 @@
         {
           "title": "sentence",
           "type": "string",
-          "default": "The test email was not confirmed as right, so nothing is sent."
+          "default": "The test email was not confirmed as right, so nothing is sent to the recipients."
         }
       ],
       "branches": [
@@ -5424,7 +5423,7 @@
       "output_mapping": {},
       "output_values": {
         "verdict": "def picks: (if (.answer | type) == \"string\" then (.answer | try fromjson catch null) else null end) as $a | if ($a | type) == \"object\" and ($a.selected | type) == \"array\" then [$a.selected[] | select(type == \"object\" and (.id | type) == \"string\") | .id] | unique else [] end; if picks == [\"right\"] then \"ok\" else \"refused\" end",
-        "sentence": "def picks: (if (.answer | type) == \"string\" then (.answer | try fromjson catch null) else null end) as $a | if ($a | type) == \"object\" and ($a.selected | type) == \"array\" then [$a.selected[] | select(type == \"object\" and (.id | type) == \"string\") | .id] | unique else [] end; if picks == [\"right\"] then \"\" else \"The test email was not confirmed as right, so nothing is sent.\" end"
+        "sentence": "def picks: (if (.answer | type) == \"string\" then (.answer | try fromjson catch null) else null end) as $a | if ($a | type) == \"object\" and ($a.selected | type) == \"array\" then [$a.selected[] | select(type == \"object\" and (.id | type) == \"string\") | .id] | unique else [] end; if picks == [\"right\"] then \"\" else \"The test email was not confirmed as right, so nothing is sent to the recipients.\" end"
       },
       "llm_config": null,
       "retry": false,
@@ -5474,7 +5473,7 @@
         {
           "title": "sentence",
           "type": "string",
-          "default": "The test email was not confirmed as right, so nothing is sent."
+          "default": "The test email was not confirmed as right, so nothing is sent to the recipients."
         },
         {
           "title": "agent_run_id",
@@ -5506,7 +5505,7 @@
         {
           "title": "sentence",
           "type": "string",
-          "default": "The test email was not confirmed as right, so nothing is sent."
+          "default": "The test email was not confirmed as right, so nothing is sent to the recipients."
         }
       ],
       "message": "{{ sentence }}",

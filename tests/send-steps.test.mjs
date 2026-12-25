@@ -110,7 +110,7 @@ const CHECKS = Object.freeze([
   ["send_inputs", "read_send_list"],
   ["send_list", "read_send_bundle"],
   ["send_join", "read_send_bodies"],
-  ["resolve_send", "send"],
+  ["resolve_send", "test_address_gate"],
 ]);
 
 const BODY_TYPE = "@cinatra-ai/email:body";
@@ -359,7 +359,7 @@ async function sendContents({ input, ports }, calls = []) {
   given["start.approvedDraftBundleRef"] = input?.draftBundleRef ?? "";
   given["start.emailBodies"] = input?.emailBodies === undefined ? [] : bodiesValue(input.emailBodies);
   given["start.callToAction"] = input?.callToAction ?? null;
-  const r = await trace(hostOf(ports, calls), "send_inputs_wrap", ["send"], given);
+  const r = await trace(hostOf(ports, calls), "send_inputs_wrap", ["test_address_gate"], given);
   return {
     recipients: r.produced.get("resolve_send.recipients"),
     emailBodies: r.produced.get("resolve_send.emailBodies"),
@@ -1313,11 +1313,13 @@ test("G5 the white space trimmed is JavaScript's, the text passes through the te
     const emails = send.metadata.cinatra.publishRows.find((row) => row.label === "Emails");
     assert.equal(emails.kind, "artifacts");
     assert.equal(emails.input, "emailBodies");
-    // That input is the read's output, and the read's last check runs right before the send: the send is reached only on
-    // its ok branch (the read is generic steps since cinatra-ai/cinatra#5107).
+    // That input is the read's output. The read's last check runs right before the test email, which is reached only on
+    // its ok branch (the read is generic steps since cinatra-ai/cinatra#5107), and the send is reached only on the ok
+    // branch of the question about the test email (cinatra-ai/cinatra#4860).
     assert.equal(sourceOf("send", emails.input), "resolve_send.emailBodies");
-    const into = (oas.control_flow_connections ?? []).filter((e) => refOf(e.to_node) === "send").map((e) => [refOf(e.from_node), e.from_branch]);
-    assert.deepEqual(into, [["resolve_send_branch", "ok"]], "a run reaches the send other than through the read's ok branch");
+    const into = (id) => (oas.control_flow_connections ?? []).filter((e) => refOf(e.to_node) === id).map((e) => [refOf(e.from_node), e.from_branch]);
+    assert.deepEqual(into("test_address_gate"), [["resolve_send_branch", "ok"]], "a run reaches the test email other than through the read's ok branch");
+    assert.deepEqual(into("send"), [["test_confirm_branch", "ok"]], "a run reaches the send other than through the confirmed test email");
   });
 
   // What the host reads from the released decision (cinatra#4860). The publish gate

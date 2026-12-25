@@ -171,7 +171,10 @@ test("the card's rows and the send's references trace to one source (red: a row 
   for (const id of ["read_send_list", "read_send_bundle"]) assert.equal(refs[id].data.tool, "objects_read", id);
   assert.equal(refs.read_send_bodies.data.tool, "artifact_content_read");
   assert.equal(refs.read_send_bodies.data.input.objectType, "@cinatra-ai/email:body");
-  for (const step of Object.values(refs).filter((c) => c.id !== SEND)) {
+  // The one other publishing step is the test send in front of it, whose card the last test of this file reads.
+  assert.equal(refs.test_send.metadata.cinatra.publishes, true);
+  assert.equal(refs.test_send.metadata.cinatra.riskClass, "email_send");
+  for (const step of Object.values(refs).filter((c) => c.id !== SEND && c.id !== "test_send")) {
     assert.notEqual(step.metadata?.cinatra?.publishes, true, `${step.id} publishes`);
     assert.ok([undefined, "read_only", "write"].includes(step.metadata?.cinatra?.riskClass), `${step.id} has the risk class ${step.metadata?.cinatra?.riskClass}`);
   }
@@ -256,4 +259,24 @@ test("the send step's texts name the publish card as the one place the person de
   for (const text of [description, oas.description]) {
     assert.doesNotMatch(text, /confirmation gate|send-confirmation|at the gate/i, "a text names the confirmation gate the flow no longer has");
   }
+});
+
+test("the test send's card shows From, the one test email with its address and subject, and the email itself, from the same sender as the send (red: a row added, removed, relabelled or fed from another step)", () => {
+  assert.deepEqual(refs.test_send.metadata.cinatra.publishRows, [
+    { label: "From", input: "senderEmail" },
+    { kind: "list", label: "Test email", input: "recipients", columns: [{ label: "To", field: "email" }, { label: "Subject", field: "subject" }] },
+    { kind: "artifacts", label: "Email", input: "emailBodies" },
+  ]);
+  assert.deepEqual(titles(refs.test_send.inputs), ["senderEmail", "recipients", "emailBodies"]);
+  assert.equal(sourceOf("test_send", "senderEmail"), sourceOf(SEND, "senderEmail"));
+  assert.equal(sourceOf("test_send", "recipients"), "test_address_check.recipients");
+  assert.equal(sourceOf("test_send", "emailBodies"), "test_address_check.emailBodies");
+  // The one email of the test is taken from the two lists the send's card shows.
+  assert.equal(sourceOf("test_address_wrap", "recipients"), sourceOf(SEND, "recipients"));
+  assert.equal(sourceOf("test_address_wrap", "bodies"), sourceOf(SEND, "emailBodies"));
+  for (const name of ["recipients", "emailBodies"]) {
+    const { minItems, maxItems } = inputOf(refs.test_send, name).json_schema;
+    assert.deepEqual([minItems, maxItems], [1, 1], `the test send takes another number of ${name}`);
+  }
+  for (const input of refs.test_send.inputs) assert.equal(Object.hasOwn(input, "default"), false, `the test send's ${input.title} has a default`);
 });
