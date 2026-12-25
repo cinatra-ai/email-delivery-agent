@@ -83,11 +83,16 @@ const BAD_ADDRESSES = [
   "me..you@example.test", "me(you)@example.test", "me\\you@example.test", "\"me\"@example.test", "Me <me@example.test>",
   "me@example.test, you@example.test", "me@example.test you@example.test", "me@example.test,you", "me@example.test;you",
   "me@example.test\nBcc: you", `${"m".repeat(65)}@example.test`, `me@${"e".repeat(64)}.test`,
+  // Not ASCII: another full stop, a letter that looks like a Latin one, a character that is not seen, an international domain in its own letters.
+  "me@example.\u3002.test", "me@example\u3002test", "me@example\uff0etest", "me@example\uff61test", "me\uff20example.test", "me@ex\u0430mple.test",
+  "me@exa\u00admple.test", "me@example\u200b.test", "me\u200b@example.test", "me\u202e@example.test", "j\u00f6rg@example.test", "me@m\u00fcller.test",
+  "mailto:me@example.test", `${"m".repeat(60)}@${"e".repeat(60)}.${"e".repeat(60)}.${"e".repeat(60)}.${"e".repeat(20)}.test`,
 ];
-const GOOD_ADDRESSES = ["me@example.test", "me.you+test@mail.example.test", "o'neil_1@ex-ample.test", "m@1.example.test", "j\u00f6rg@m\u00fcller.test"];
+const GOOD_ADDRESSES = ["me@example.test", "me.you+test@mail.example.test", "o'neil_1@ex-ample.test", "m@1.example.test", "me@xn--mller-kva.test"];
 const SENTENCE = {
   noAddress: "No test address was given, so nothing is sent.",
   badAddress: "The test address is not one email address, so nothing is sent.",
+  aRecipient: "The test address is the address of a recipient of these emails, so nothing is sent. Use an address that is not on the list.",
   noEmail: "The approved emails of this run could not be checked, so nothing is sent.",
   notHanded: "The test email was not handed to the mail connector, so nothing is sent.",
   notRight: "The test email was not confirmed as right, so nothing is sent to the recipients.",
@@ -217,6 +222,45 @@ test("a test address of any usual form is taken as typed", () => {
   }
 });
 
+test("an address of a recipient ends the run before any card, in whatever form either one is written", () => {
+  const to = (email) => [RECIPIENTS[0], { ...RECIPIENTS[1], email }];
+  for (const [address, recipients] of [
+    ["ada@example.test", RECIPIENTS],
+    ["ben@example.test", RECIPIENTS],
+    [" Ben@Example.TEST ", RECIPIENTS],
+    ["ben+test@example.test", RECIPIENTS],
+    ["ben@example.test", to("BEN+news@example.test")],
+    ["ben@example.test", to("Ben <ben@example.test>")],
+    ["ben@example.test", to("mailto:ben@example.test")],
+    ["ben@example.test", to("cy@example.test, ben@example.test")],
+    ["ben@example.test", to("ben@example.test.")],
+    ["ben@example.test", to("ben@example\u3002test")],
+    ["ben@example.test", to("\uff42en\uff20example\uff0etest")],
+    ["ben@example.test", to("ben\u200b@exa\u00admple.test")],
+    ["ben@xn--mller-kva.test", to("ben@m\u00fcller.test")],
+    ["ben@mail.xn--mller-kva.test", to("Ben@mail.M\u00dcLLER.test")],
+  ]) {
+    const r = run({ address, recipients });
+    assert.deepEqual([r.at, r.refused, r.cards], ["test_address_refuse", SENTENCE.aRecipient, []], JSON.stringify([address, recipients[1].email]));
+  }
+  // The address of the body's own entry counts as well.
+  const r = run({ address: "cy@example.test", bodies: [BODIES[0], { ...BODIES[1], recipientEmail: "cy@example.test" }] });
+  assert.deepEqual([r.at, r.refused, r.cards], ["test_address_refuse", SENTENCE.aRecipient, []]);
+});
+
+test("an address that only resembles the one of a recipient is taken", () => {
+  for (const [address, email] of [
+    ["ben@example.test", "benn@example.test"],
+    ["en@example.test", "ben@example.test"],
+    ["ben@example.test", "ben@mail.example.test"],
+    ["ben@example.test", "ben@m\u00fcller.test"],
+    ["me@xn--mller-kva.test", "ben@m\u00fcller.test"],
+  ]) {
+    const r = run({ address, recipients: [RECIPIENTS[0], { ...RECIPIENTS[1], email }], bodies: [BODIES[0], { ...BODIES[1], recipientEmail: email }], answer: picked(RIGHT) });
+    assert.equal(r.at, "send", JSON.stringify([address, email]));
+  }
+});
+
 test("a declined test card ends the run before the send card", () => {
   const r = run({ address: "me@example.test", declineTest: true });
   assert.deepEqual([r.at, r.declined, r.cards], ["test_send", true, ["test_send"]]);
@@ -269,6 +313,7 @@ test("no approved email, or a first email whose two lists do not name the same i
     [RECIPIENTS, []],
     [[], BODIES],
     [RECIPIENTS, [BODIES[1], BODIES[0]]],
+    [[RECIPIENTS[0], { ...RECIPIENTS[1], email: null }], BODIES],
   ]) {
     const r = run({ address: "me@example.test", recipients, bodies });
     assert.deepEqual([r.at, r.refused, r.cards], ["test_address_refuse", SENTENCE.noEmail, []]);

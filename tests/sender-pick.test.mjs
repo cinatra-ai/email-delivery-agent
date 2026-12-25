@@ -60,8 +60,12 @@ const BAD_ADDRESSES = [
   "me..you@example.test", "me(you)@example.test", "me\\you@example.test", "\"me\"@example.test", "Me <me@example.test>",
   "me@example.test, you@example.test", "me@example.test you@example.test", "me@example.test,you", "me@example.test;you",
   "me@example.test\nBcc: you", `${"m".repeat(65)}@example.test`, `me@${"e".repeat(64)}.test`,
+  // Not ASCII: another full stop, a letter that looks like a Latin one, a character that is not seen, an international domain in its own letters.
+  "me@example.\u3002.test", "me@example\u3002test", "me@example\uff0etest", "me@example\uff61test", "me\uff20example.test", "me@ex\u0430mple.test",
+  "me@exa\u00admple.test", "me@example\u200b.test", "me\u200b@example.test", "me\u202e@example.test", "j\u00f6rg@example.test", "me@m\u00fcller.test",
+  "mailto:me@example.test", `${"m".repeat(60)}@${"e".repeat(60)}.${"e".repeat(60)}.${"e".repeat(60)}.${"e".repeat(20)}.test`,
 ];
-const GOOD_ADDRESSES = ["me@example.test", "me.you+test@mail.example.test", "o'neil_1@ex-ample.test", "m@1.example.test", "j\u00f6rg@m\u00fcller.test"];
+const GOOD_ADDRESSES = ["me@example.test", "me.you+test@mail.example.test", "o'neil_1@ex-ample.test", "m@1.example.test", "me@xn--mller-kva.test"];
 const answerOf = (items) => ({ items, total: Array.isArray(items) ? items.length : 0 });
 /** A call of the read that could not run (the passthrough road did not answer, or answered an error). */
 const COULD_NOT_RUN = Symbol("could not run");
