@@ -8,10 +8,10 @@
 // this package's own OAS, in the fleet spelling: a json_schema block with a
 // properties map and a required list naming every member.
 //
-// The send is the flow's one bridge step (cinatra#4860): a model step that calls
-// email_send once per approved email. Its one output is a plain string; the rule
-// below still holds for every bridge output, so an object output added later is
-// held to it.
+// The test send and the send are the flow's two bridge steps (cinatra#4860): model
+// steps that call email_send once per email of their own card. The one output of
+// each is a plain string; the rule below still holds for every bridge output, so an
+// object output added later is held to it.
 
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -59,9 +59,11 @@ test("every object output of a bridge step declares its item members, all of the
   }
 });
 
-test("the send is the flow's one bridge step, and its one output is a string nothing reads as a result", () => {
-  assert.deepEqual(bridgeSteps().map(([id]) => id), ["send"]);
-  assert.deepEqual(components.send.outputs.map((o) => [o.title, o.type]), [["answer", "string"]]);
-  // No edge takes the model's answer anywhere: the closing statement counts from the host's record.
-  assert.deepEqual(oas.data_flow_connections.filter((e) => e.source_node?.$component_ref === "send"), []);
+test("the test send and the send are the flow's two bridge steps, and the one output of each is a string nothing reads as a result", () => {
+  assert.deepEqual(bridgeSteps().map(([id]) => id).sort(), ["send", "test_send"]);
+  for (const id of ["test_send", "send"]) {
+    assert.deepEqual(components[id].outputs.map((o) => [o.title, o.type]), [["answer", "string"]], id);
+    // No edge takes the model's answer anywhere: the check of the test and the closing statement read the host's record.
+    assert.deepEqual(oas.data_flow_connections.filter((e) => e.source_node?.$component_ref === id), [], id);
+  }
 });
