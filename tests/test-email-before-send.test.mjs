@@ -76,6 +76,15 @@ const RECIPIENTS = [
 const BODIES = RECIPIENTS.map((r, i) => ({
   artifactId: r.artifactId, representationRevisionId: `r-${i + 1}`, contactId: `c-${i + 1}`, recipientEmail: r.email, subject: r.subject,
 }));
+// Not one address: an empty part or label, a double dot, a domain of one label, a second address, a display name or a character no address has.
+const BAD_ADDRESSES = [
+  "not-an-address", "a@b@example.test", "@example.test", "me@", "me@.", "me@example", "me@example.", "me@.test", "me@example..test",
+  "me@-example.test", "me@example-.test", "me@exam_ple.test", "me@127.0.0.1", "me@[127.0.0.1]", ".me@example.test", "me.@example.test",
+  "me..you@example.test", "me(you)@example.test", "me\\you@example.test", "\"me\"@example.test", "Me <me@example.test>",
+  "me@example.test, you@example.test", "me@example.test you@example.test", "me@example.test,you", "me@example.test;you",
+  "me@example.test\nBcc: you", `${"m".repeat(65)}@example.test`, `me@${"e".repeat(64)}.test`,
+];
+const GOOD_ADDRESSES = ["me@example.test", "me.you+test@mail.example.test", "o'neil_1@ex-ample.test", "m@1.example.test", "j\u00f6rg@m\u00fcller.test"];
 const SENTENCE = {
   noAddress: "No test address was given, so nothing is sent.",
   badAddress: "The test address is not one email address, so nothing is sent.",
@@ -190,22 +199,21 @@ test("a good address, a test email handed over and the answer that it is right: 
 
 test("a bad address, two addresses or none ends the run before any card", () => {
   for (const [address, sentence] of [
-    ["not-an-address", SENTENCE.badAddress],
-    ["a@b@example.test", SENTENCE.badAddress],
-    ["@example.test", SENTENCE.badAddress],
-    ["me@", SENTENCE.badAddress],
-    ["me@example.test, you@example.test", SENTENCE.badAddress],
-    ["me@example.test you@example.test", SENTENCE.badAddress],
-    ["me@example.test,you", SENTENCE.badAddress],
-    ["me@example.test;you", SENTENCE.badAddress],
-    ["me@example.test\nBcc: you", SENTENCE.badAddress],
-    ["Me <me@example.test>", SENTENCE.badAddress],
+    ...BAD_ADDRESSES.map((bad) => [bad, SENTENCE.badAddress]),
     ["", SENTENCE.noAddress],
     [" \t", SENTENCE.noAddress],
     ["[Approved by operator]", SENTENCE.noAddress],
   ]) {
     const r = run({ address });
     assert.deepEqual([r.at, r.refused, r.cards], ["test_address_refuse", sentence, []], JSON.stringify(address));
+  }
+});
+
+test("a test address of any usual form is taken as typed", () => {
+  for (const address of GOOD_ADDRESSES) {
+    const r = run({ address, answer: picked(RIGHT) });
+    assert.equal(r.at, "send", address);
+    assert.deepEqual(r.given.test_send.recipients.map((row) => row.email), [address]);
   }
 });
 
@@ -244,6 +252,11 @@ test("the answer that the test email is not right, no answer or one that cannot 
     "not json",
     JSON.stringify({ selected: "right" }),
     JSON.stringify(["right"]),
+    // Exactly one entry, and a valid one: the right answer with anything beside it is no answer.
+    picked(RIGHT, RIGHT),
+    ...[null, "x", {}, { id: 1 }].map((extra) => JSON.stringify({ selected: [{ id: "right" }, extra] })),
+    JSON.stringify({ selected: [null, { id: "right" }] }),
+    ...[null, "right", ["right"], { id: ["right"] }].map((only) => JSON.stringify({ selected: [only] })),
   ]) {
     const r = run({ address: "me@example.test", answer });
     assert.deepEqual([r.at, r.refused, r.cards], ["test_confirm_refuse", SENTENCE.notRight, ["test_send"]], JSON.stringify(answer));

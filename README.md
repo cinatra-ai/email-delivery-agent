@@ -9,7 +9,7 @@ The final send step of an outreach campaign. Connect your mailbox in workspace s
 
 ## Capabilities
 
-- Send a test of the first approved email to one address you type, and open the send card only after you say that the test arrived and is right
+- Send a test of the first approved email to one address you type, and open the send card only after you say that the test arrived and is right (the run knows that the test was handed to the mail connector; that it arrived is your own confirmation)
 - Send an approved outreach campaign after you decide on the application's publish card, which shows the sending mailbox, the recipients with each subject, the emails and the call to action
 - Ask for the sender only when the calling agent hands in none: it reads the addresses you may send from through the email connector and offers them as a choice; a handed-in sender must be one email address, or the run ends with a plain sentence before anything is filed
 - Send through one model step that is given only the two ids of each approved email; it never sees a body
