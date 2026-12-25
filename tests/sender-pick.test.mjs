@@ -53,6 +53,19 @@ const ITEMS = [
   { id: "ada@example.test", title: "Ada <ada@example.test>", detail: "ada@example.test" },
   { id: "team@example.test", title: "team@example.test", detail: "team@example.test" },
 ];
+// Not one address: an empty part or label, a double dot, a domain of one label, a second address, a display name or a character no address has.
+const BAD_ADDRESSES = [
+  "not-an-address", "a@b@example.test", "@example.test", "me@", "me@.", "me@example", "me@example.", "me@.test", "me@example..test",
+  "me@-example.test", "me@example-.test", "me@exam_ple.test", "me@127.0.0.1", "me@[127.0.0.1]", ".me@example.test", "me.@example.test",
+  "me..you@example.test", "me(you)@example.test", "me\\you@example.test", "\"me\"@example.test", "Me <me@example.test>",
+  "me@example.test, you@example.test", "me@example.test you@example.test", "me@example.test,you", "me@example.test;you",
+  "me@example.test\nBcc: you", `${"m".repeat(65)}@example.test`, `me@${"e".repeat(64)}.test`,
+  // Not ASCII: another full stop, a letter that looks like a Latin one, a character that is not seen, an international domain in its own letters.
+  "me@example.\u3002.test", "me@example\u3002test", "me@example\uff0etest", "me@example\uff61test", "me\uff20example.test", "me@ex\u0430mple.test",
+  "me@exa\u00admple.test", "me@example\u200b.test", "me\u200b@example.test", "me\u202e@example.test", "j\u00f6rg@example.test", "me@m\u00fcller.test",
+  "mailto:me@example.test", `${"m".repeat(60)}@${"e".repeat(60)}.${"e".repeat(60)}.${"e".repeat(60)}.${"e".repeat(20)}.test`,
+];
+const GOOD_ADDRESSES = ["me@example.test", "me.you+test@mail.example.test", "o'neil_1@ex-ample.test", "m@1.example.test", "me@xn--mller-kva.test"];
 const answerOf = (items) => ({ items, total: Array.isArray(items) ? items.length : 0 });
 /** A call of the read that could not run (the passthrough road did not answer, or answered an error). */
 const COULD_NOT_RUN = Symbol("could not run");
@@ -193,13 +206,17 @@ test("without a sender, the choice offers the addresses the email connector list
 });
 
 test("a handed-in sender that is not one address ends the run before the filing, and no pick replaces it", () => {
-  for (const given of ["not-an-address", "ada@example.test\nBcc: evil@attacker.test", "ada@example.test, team@example.test", "a@b@example.test", "@example.test"]) {
+  for (const given of BAD_ADDRESSES) {
     const { at, refused, world } = run({ given, tool: answerOf(ITEMS), choice: FIRST });
     assert.equal(at, "sender_refuse", JSON.stringify(given));
     assert.equal(refused, SENTENCE.badGiven, JSON.stringify(given));
     assert.deepEqual(world.calls, ["run_refuse"], `${JSON.stringify(given)}: the addresses were read or the choice shown`);
     assert.deepEqual(world.shown, {});
   }
+});
+
+test("a handed-in sender of any usual form is one address", () => {
+  for (const given of GOOD_ADDRESSES) assert.equal(run({ given }).sender, given);
 });
 
 test("a blank sender counts as none", () => {
@@ -221,6 +238,10 @@ test("a pick the choice did not offer, several picks, no pick or an answer that 
     "[Approved by operator]",
     "not json",
     JSON.stringify({ selected: "ada@example.test" }),
+    // Exactly one entry, and a valid one: a pick with anything beside it is no pick.
+    picked([ITEMS[0].id, ITEMS[0].title], [ITEMS[0].id, ITEMS[0].title]),
+    ...[null, "x", {}, { id: 1 }].map((extra) => JSON.stringify({ selected: [{ id: ITEMS[0].id }, extra] })),
+    ...[null, ITEMS[0].id, [ITEMS[0].id], { id: [ITEMS[0].id] }].map((only) => JSON.stringify({ selected: [only] })),
   ]) {
     const { at, refused } = run({ tool: answerOf(ITEMS), choice });
     assert.equal(at, "sender_refuse", choice);
@@ -276,6 +297,7 @@ test("rows the choice can offer are kept, each address once and in the read's or
     ITEMS[0],
     { id: "ADA@example.test", title: "the same address again", detail: "ADA@example.test" },
     { id: "two@@example.test", title: "two at signs", detail: "x" },
+    ...BAD_ADDRESSES.map((id) => ({ id, title: "not one address", detail: "x" })),
     { id: "ops@example.test", title: "", detail: "ops@example.test" },
     { id: "sales@example.test", title: "Sales <sales@example.test>", detail: "sales@example.test" },
   ];

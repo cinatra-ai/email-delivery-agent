@@ -208,15 +208,23 @@ test("(19) the closing statement never claims a delivery, and counts an entry th
   assert.equal(render(["x", null, item(1, true)]), "1 approved email was handed to the mail connector. 2 approved emails were not sent." + CAVEAT);
 });
 
-test("(19) the closing statement follows the host read, the host read the send, the send the read step, the read step the filing step", () => {
+test("(19) the closing statement follows the host read, the host read the send, the send the confirmed test email, the test email the read step, the read step the filing step", () => {
   const into = (id) => controlEdges.filter((e) => e.to === id).map((e) => e.from).sort();
   assert.deepEqual(into("delivery_summary"), ["read_items_used"]);
   assert.deepEqual(into("read_items_used"), ["send"]);
-  // The read is generic steps (cinatra-ai/cinatra#5107): the send follows its last check's ok branch, and its first
-  // step follows the filing step. The end is reached after the closing statement, or from a refused check's closing
+  // The send follows the ok branch of the question about the test email, and the test email follows the read
+  // (cinatra-ai/cinatra#4860). The read is generic steps (cinatra-ai/cinatra#5107): the test address follows its last
+  // check's ok branch, and its first step follows the filing step. The end is reached after the closing statement, or from a refused check's closing
   // message, which runs only if that check's run_refuse step did not fail the run.
-  assert.deepEqual(into("send"), ["resolve_send_branch"]);
-  assert.ok(hasEdge("resolve_send_branch", "send", "ok"), "the send is not on the read's ok branch");
+  assert.deepEqual(into("send"), ["test_confirm_branch"]);
+  assert.ok(hasEdge("test_confirm_branch", "send", "ok"), "the send is not on the ok branch of the question about the test email");
+  assert.deepEqual(into("test_confirm_gate"), ["test_sent_branch"]);
+  assert.ok(hasEdge("test_sent_branch", "test_confirm_gate", "ok"), "the question is asked without the host's record of the test email");
+  assert.deepEqual(into("test_items_used"), ["test_send"]);
+  assert.deepEqual(into("test_send"), ["test_address_branch"]);
+  assert.ok(hasEdge("test_address_branch", "test_send", "ok"), "the test send is not on the address check's ok branch");
+  assert.deepEqual(into("test_address_gate"), ["resolve_send_branch"]);
+  assert.ok(hasEdge("resolve_send_branch", "test_address_gate", "ok"), "the test email is not on the read's ok branch");
   // The filing is generic steps (cinatra-ai/cinatra#5278): its save, or its check's branch for a list with nothing to
   // save, goes on to the read.
   assert.deepEqual(into("send_inputs_wrap"), ["file_list_branch", "file_recipients"]);
@@ -227,7 +235,7 @@ test("(19) the closing statement follows the host read, the host read the send, 
   assert.deepEqual(into("sender_given_wrap"), ["start"]);
   assert.deepEqual(
     into("end"),
-    ["delivery_summary", "file_list_refused", "file_ref_refused", "resolve_send_refused", "send_inputs_refused", "send_join_refused", "send_list_refused", "sender_refused"],
+    ["delivery_summary", "file_list_refused", "file_ref_refused", "resolve_send_refused", "send_inputs_refused", "send_join_refused", "send_list_refused", "sender_refused", "test_address_refused", "test_confirm_refused", "test_sent_refused"],
   );
 });
 
