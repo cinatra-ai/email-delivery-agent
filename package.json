@@ -5,7 +5,7 @@
   "files": [
     "cinatra"
   ],
-  "description": "Owner-controlled email delivery: a test email you confirm comes first; after the publish card, one model step sends each approved email through the email connector, and the host reports which were handed over.",
+  "description": "Owner-controlled email delivery: a test email comes first, to look at before you allow the send; after the publish card, one model step sends each approved email through the email connector, and the host reports which were handed over.",
   "type": "module",
   "cinatra": {
     "apiVersion": "cinatra.ai/v1",

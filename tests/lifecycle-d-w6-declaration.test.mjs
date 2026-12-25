@@ -83,12 +83,11 @@ test("6a — a consumer edge produces nothing and binds nothing", () => {
 
 // The send is an external write: the application stops the run in front of it
 // and shows its publish card; no step of the flow approves the send. The flow's
-// pauses of its own are three input steps: the choice of the sending address,
+// pauses of its own are two input steps: the choice of the sending address,
 // reached only when the calling agent handed in no sender (cinatra-ai/cinatra#6461),
-// the address of the test email, and the question whether that email arrived and
-// is right (cinatra-ai/cinatra#4860).
-const PAUSES = ["sender_gate", "test_address_gate", "test_confirm_gate"];
-test("6a — the publish card holds the test send and the send; the agent's three pauses are the sender choice, the test address and the question about the test email, all input steps", () => {
+// and the address of the test email (cinatra-ai/cinatra#4860).
+const PAUSES = ["sender_gate", "test_address_gate"];
+test("6a — the publish card holds the test send and the send; the agent's two pauses are the sender choice and the test address, both input steps", () => {
   for (const id of ["test_send", "send"]) {
     assert.equal(components[id].metadata.cinatra.publishes, true, id);
     assert.equal(components[id].metadata.cinatra.requiresApproval, false, id);
@@ -97,16 +96,15 @@ test("6a — the publish card holds the test send and the send; the agent's thre
   for (const id of PAUSES) assert.equal(components[id].component_type, "InputMessageNode", id);
   assert.equal(components.sender_gate.metadata.cinatra.choice.rowsFrom, "senders");
   assert.deepEqual(Object.keys(components.test_address_gate.metadata.cinatra.inputMessageSchema.properties), ["userResponse"]);
-  assert.equal(components.test_confirm_gate.metadata.cinatra.choice.rowsFrom, "testAnswers");
   assert.equal(cinatra.hasApprovalGates, true);
 });
 
 // 6d — every pause an agent has is declared and every declared pause exists.
 // The send renderer is the screen the send step carries, not a hold: the run
 // never stops on it, so declaring it as a pause promised a stop that never
-// comes. The application draws the three pauses from what each declares: two
-// choices and one plain field; the flow lists no screen of its own.
-test("6d — the declared pauses are exactly the pauses the flow has: the sender choice, the test address and the question about the test email", () => {
+// comes. The application draws the two pauses from what each declares: one
+// choice and one plain field; the flow lists no screen of its own.
+test("6d — the declared pauses are exactly the pauses the flow has: the sender choice and the test address", () => {
   assert.equal(Object.hasOwn(oas.metadata.cinatra, "hitlScreens"), false);
   assert.deepEqual(approvalNodes(oas).sort(), PAUSES);
 });

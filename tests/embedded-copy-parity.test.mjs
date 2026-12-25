@@ -77,7 +77,6 @@ const CHECKS = Object.freeze([
 const TEST_STEPS = Object.freeze([
   "test_address_gate", "test_address_wrap", "test_address_check", "test_address_branch", "test_address_refuse", "test_address_refused",
   "test_send", "test_items_used", "test_sent_wrap", "test_sent_check", "test_sent_branch", "test_sent_refuse", "test_sent_refused",
-  "test_confirm_gate", "test_confirm_wrap", "test_confirm_check", "test_confirm_branch", "test_confirm_refuse", "test_confirm_refused",
 ]);
 
 /** The steps that settle the sender (cinatra-ai/cinatra#6461), in their order on the road. */
@@ -429,7 +428,9 @@ test("the copy's end hands on what the read step resolved, and the carried send 
   const sendInputs = carried.inputs.map((i) => i.title).sort();
   const fromCopy = resolved;
   const fromParent = ["senderEmail"];
-  assert.deepStrictEqual(sendInputs, [...fromCopy, ...fromParent].sort(), "the carried send takes an input that neither the copy nor the outreach supplies");
+  // The address the test email went to comes from the test steps the outreach carries beside the send (cinatra-ai/cinatra#4860).
+  const fromTest = ["testAddress"];
+  assert.deepStrictEqual(sendInputs, [...fromCopy, ...fromParent, ...fromTest].sort(), "the carried send takes an input that neither the copy, the outreach nor the test email supplies");
 });
 
 test("the steps of the test email take from outside only what the copy hands on, the sender and the run, and lead on only to the send or to a refusal's end", () => {
@@ -439,11 +440,14 @@ test("the steps of the test email take from outside only what the copy hands on,
     .filter((e) => inside.has(refOf(e.destination_node)) && !inside.has(refOf(e.source_node)))
     .map((e) => `${refOf(e.source_node)}.${e.source_output}`);
   assert.deepEqual([...new Set(from)].sort(), ["resolve_send.emailBodies", "resolve_send.recipients", "sender_value.senderEmail", "start.agent_run_id"]);
-  assert.deepEqual(oas.data_flow_connections.filter((e) => inside.has(refOf(e.source_node)) && !inside.has(refOf(e.destination_node))), [], "a step outside takes a value of the test email");
+  const taken = oas.data_flow_connections
+    .filter((e) => inside.has(refOf(e.source_node)) && !inside.has(refOf(e.destination_node)))
+    .map((e) => `${refOf(e.source_node)}.${e.source_output}>${refOf(e.destination_node)}.${e.destination_input}`);
+  assert.deepEqual(taken, ["test_sent_check.testAddress>send.testAddress"], "a step outside takes another value of the test email than the address the send card shows");
   const out = oas.control_flow_connections
     .filter((e) => inside.has(refOf(e.from_node)) && !inside.has(refOf(e.to_node)))
     .map((e) => `${refOf(e.from_node)}>${e.from_branch ?? ""}>${refOf(e.to_node)}`);
-  assert.deepEqual(out.sort(), ["test_address_refused>>end", "test_confirm_branch>ok>send", "test_confirm_refused>>end", "test_sent_refused>>end"]);
+  assert.deepEqual(out.sort(), ["test_address_refused>>end", "test_sent_branch>ok>send", "test_sent_refused>>end"]);
 });
 
 test("no step of the copy, and no step of this flow or of the carried send, names an input or an output it does not have", () => {
