@@ -7,7 +7,7 @@
 //     read to the send or to a refusal: the template steps rendered in the one
 //     slot form they use, the jq programs run with the jq command line tool (a
 //     program error or null leaves the output at its default), the typed address
-//     and the picked answer given as the application sends them, and the host's
+//     given as the application sends it, and the host's
 //     record of the test send given by each case.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -38,13 +38,13 @@ test("the flow reaches the send at all", () => {
   assert.equal(reachesSend(() => false), true);
 });
 
-for (const step of ["test_address_gate", "test_send", "test_items_used", "test_confirm_gate"]) {
+for (const step of ["test_address_gate", "test_send", "test_items_used"]) {
   test(`no path reaches the send without ${step}`, () => {
     assert.equal(reachesSend((e) => e.to === step), false);
   });
 }
 
-for (const branch of ["test_address_branch", "test_sent_branch", "test_confirm_branch"]) {
+for (const branch of ["test_address_branch", "test_sent_branch"]) {
   test(`only the ok answer of ${branch} leads to the send`, () => {
     assert.equal(reachesSend((e) => e.from === branch && e.branch === "ok"), false);
     assert.deepEqual(nodes[branch].mapping, { ok: "ok" });
@@ -58,12 +58,20 @@ test("the test send has its own release card, and the record read is of that ste
 });
 
 test("the steps say which email is the test and where the others are listed", () => {
-  for (const step of ["test_address_gate", "test_send", "test_confirm_gate"]) {
+  for (const step of ["test_address_gate", "test_send"]) {
     const text = nodes[step].metadata.cinatra.description;
     assert.match(text, /the first approved email/);
     assert.match(text, /listed on the send card/);
   }
-  assert.match(nodes.test_confirm_gate.metadata.cinatra.choice.question, /It is the first approved email, with "\[Test\] " before its subject\./);
+});
+
+test("the check of the test send leads straight to the send, whose card names the test address and asks to look at the email first", () => {
+  assert.deepEqual(edges.filter((e) => e.to === "send"), [{ from: "test_sent_branch", to: "send", branch: "ok" }]);
+  assert.deepEqual(nodes.send.metadata.cinatra.publishRows.at(-1), { label: "Test email sent to (look at it before you allow the send)", input: "testAddress" });
+  const input = nodes.send.inputs.find((i) => i.title === "testAddress");
+  assert.equal(input.type, "string");
+  assert.equal(Object.hasOwn(input, "default"), false, "the send can start without the address of a sent test email");
+  assert.match(nodes.test_address_gate.metadata.cinatra.description, /if it did not arrive or is not right, choose Do not allow\./);
 });
 
 // --- the steps run with real values --------------------------------------------
@@ -95,12 +103,8 @@ const SENTENCE = {
   aRecipient: "The test address is the address of a recipient of these emails, so nothing is sent. Use an address that is not on the list.",
   noEmail: "The approved emails of this run could not be checked, so nothing is sent.",
   notHanded: "The test email was not handed to the mail connector, so nothing is sent to the list.",
-  notRight: "The test email was not confirmed as right, so nothing is sent to the list.",
 };
 const record = (used) => ({ decisionUsedWhole: false, items: [{ artifactId: "a-1", representationRevisionId: "r-1", used }] });
-const picked = (...rows) => JSON.stringify({ selected: rows.map(({ id, title }) => ({ id, title })) });
-const RIGHT = { id: "right", title: "The test email arrived and is right" };
-const WRONG = { id: "wrong", title: "It did not arrive or is not right" };
 
 const TEMPLATE_SLOT = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*tojson\s*\|\s*replace\('\`',\s*'\\\\u0060'\)\s*\}\}/g;
 
@@ -126,15 +130,16 @@ function extract(step, text) {
 
 /**
  * Runs the steps from the read's ok branch until the send or a refusal. `cards`
- * lists the publishing steps whose card the run shows; the person allows each one
- * but a test card the case declines, and a decline ends the run in front of the step.
+ * lists the publishing steps whose card the run shows, `sent` the ones allowed there;
+ * the person allows each card but the one the case declines, and a decline ends the
+ * run in front of the step.
  */
-function run({ address, answer, items = record(true), recipients = RECIPIENTS, bodies = BODIES, declineTest = false }) {
+function run({ address, items = record(true), recipients = RECIPIENTS, bodies = BODIES, decline = null }) {
   const values = new Map([
     ["start.agent_run_id", RUN_ID], ["sender_value.senderEmail", "ops@example.test"],
     ["resolve_send.recipients", recipients], ["resolve_send.emailBodies", bodies], ["resolve_send.callToAction", "Book a call."],
   ]);
-  const seen = { cards: [], shown: {}, given: {} };
+  const seen = { cards: [], sent: [], given: {} };
   const inputsOf = (id) => {
     const out = {};
     for (const input of nodes[id].inputs ?? []) {
@@ -161,12 +166,12 @@ function run({ address, answer, items = record(true), recipients = RECIPIENTS, b
     let branch = null;
     if (step.metadata.cinatra.publishes === true) {
       seen.cards.push(id);
+      if (decline === id) return { at: id, declined: true, ...seen };
+      seen.sent.push(id);
       if (id === "send") return { at: id, ...seen };
-      if (declineTest) return { at: id, declined: true, ...seen };
       outputs = { answer: "Each approved test email was tried once." };
     } else if (step.component_type === "InputMessageNode") {
-      seen.shown[id] = inputs;
-      const typed = { test_address_gate: address, test_confirm_gate: answer }[id];
+      const typed = { test_address_gate: address }[id];
       assert.equal(typeof typed, "string", `the run pauses at ${id}, but this case gives no answer there`);
       outputs = { [step.outputs[0].title]: typed };
     } else if (step.component_type === "PluginTemplateNode") {
@@ -187,8 +192,8 @@ function run({ address, answer, items = record(true), recipients = RECIPIENTS, b
   return assert.fail("the run reaches neither the send nor a refusal");
 }
 
-test("a good address, a test email handed over and the answer that it is right: the test card comes first, then the send card with every email", () => {
-  const r = run({ address: "  me@example.test ", answer: picked(RIGHT) });
+test("a good address and a test email handed over: the test card comes first, then the send card with every email and the test address", () => {
+  const r = run({ address: "  me@example.test " });
   assert.equal(r.at, "send");
   assert.deepEqual(r.cards, ["test_send", "send"]);
   // The test card: the first approved email only, to the typed address, from the sender of the real send.
@@ -197,9 +202,8 @@ test("a good address, a test email handed over and the answer that it is right: 
     recipients: [{ artifactId: "a-1", email: "me@example.test", subject: "[Test] First \`subject\`" }],
     emailBodies: [{ artifactId: "a-1", representationRevisionId: "r-1" }],
   });
-  assert.deepEqual(r.shown.test_confirm_gate.testAnswers.map(({ id, title }) => ({ id, title })), [RIGHT, WRONG]);
-  // The send card shows what the read resolved, untouched by the test.
-  assert.deepEqual(r.given.send, { senderEmail: "ops@example.test", recipients: RECIPIENTS, emailBodies: BODIES, callToAction: "Book a call." });
+  // The send card shows what the read resolved, untouched by the test, and the address the test email went to.
+  assert.deepEqual(r.given.send, { senderEmail: "ops@example.test", recipients: RECIPIENTS, emailBodies: BODIES, callToAction: "Book a call.", testAddress: "me@example.test" });
 });
 
 test("a bad address, two addresses or none ends the run before any card", () => {
@@ -216,7 +220,7 @@ test("a bad address, two addresses or none ends the run before any card", () => 
 
 test("a test address of any usual form is taken as typed", () => {
   for (const address of GOOD_ADDRESSES) {
-    const r = run({ address, answer: picked(RIGHT) });
+    const r = run({ address });
     assert.equal(r.at, "send", address);
     assert.deepEqual(r.given.test_send.recipients.map((row) => row.email), [address]);
   }
@@ -244,7 +248,7 @@ test("any other address is taken, another spelling of a recipient's address incl
     ["ben+test@example.test", "ben@example.test"],
     ["ben@example.test", '"ben"@example.test'],
   ]) {
-    const r = run({ address, recipients: [RECIPIENTS[0], { ...RECIPIENTS[1], email }], answer: picked(RIGHT) });
+    const r = run({ address, recipients: [RECIPIENTS[0], { ...RECIPIENTS[1], email }] });
     assert.equal(r.at, "send", JSON.stringify([address, email]));
   }
   const limit = "Another spelling, a forwarding or a group address that reaches a recipient is not recognised, so that person would get the test.";
@@ -255,11 +259,16 @@ test("any other address is taken, another spelling of a recipient's address incl
 });
 
 test("a declined test card ends the run before the send card", () => {
-  const r = run({ address: "me@example.test", declineTest: true });
-  assert.deepEqual([r.at, r.declined, r.cards], ["test_send", true, ["test_send"]]);
+  const r = run({ address: "me@example.test", decline: "test_send" });
+  assert.deepEqual([r.at, r.declined, r.cards, r.sent], ["test_send", true, ["test_send"], []]);
 });
 
-test("a test email the host did not record as handed over ends the run before the question and the send card", () => {
+test("a test email that did not arrive or is not right is answered on the send card: not allowed there, nothing goes to the list", () => {
+  const r = run({ address: "me@example.test", decline: "send" });
+  assert.deepEqual([r.at, r.declined, r.cards, r.sent], ["send", true, ["test_send", "send"], ["test_send"]]);
+});
+
+test("a test email the host did not record as handed over ends the run before the send card", () => {
   const one = record(true).items[0];
   for (const items of [
     record(false),
@@ -275,31 +284,6 @@ test("a test email the host did not record as handed over ends the run before th
   ]) {
     const r = run({ address: "me@example.test", items });
     assert.deepEqual([r.at, r.refused, r.cards], ["test_sent_refuse", SENTENCE.notHanded, ["test_send"]], JSON.stringify(items));
-    assert.equal(r.shown.test_confirm_gate, undefined);
-  }
-});
-
-test("the answer that the test email is not right, no answer or one that cannot be read ends the run before the send card", () => {
-  for (const answer of [
-    picked(WRONG),
-    picked(RIGHT, WRONG),
-    picked({ id: "wrong", title: RIGHT.title }),
-    picked({ id: "Right", title: RIGHT.title }),
-    picked(),
-    "",
-    "right",
-    "[Approved by operator]",
-    "not json",
-    JSON.stringify({ selected: "right" }),
-    JSON.stringify(["right"]),
-    // Exactly one entry, and a valid one: the right answer with anything beside it is no answer.
-    picked(RIGHT, RIGHT),
-    ...[null, "x", {}, { id: 1 }].map((extra) => JSON.stringify({ selected: [{ id: "right" }, extra] })),
-    JSON.stringify({ selected: [null, { id: "right" }] }),
-    ...[null, "right", ["right"], { id: ["right"] }].map((only) => JSON.stringify({ selected: [only] })),
-  ]) {
-    const r = run({ address: "me@example.test", answer });
-    assert.deepEqual([r.at, r.refused, r.cards], ["test_confirm_refuse", SENTENCE.notRight, ["test_send"]], JSON.stringify(answer));
   }
 });
 
@@ -317,7 +301,7 @@ test("no approved email, or a first email whose two lists do not name the same i
 });
 
 test("each refusal of the test email leads only to its closing message and the end", () => {
-  for (const check of ["test_address", "test_sent", "test_confirm"]) {
+  for (const check of ["test_address", "test_sent"]) {
     assert.deepEqual(edges.filter((e) => e.from === `${check}_refuse`).map((e) => e.to), [`${check}_refused`]);
     assert.deepEqual(edges.filter((e) => e.from === `${check}_refused`).map((e) => e.to), ["end"]);
   }

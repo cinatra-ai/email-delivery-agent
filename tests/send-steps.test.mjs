@@ -1315,11 +1315,11 @@ test("G5 the white space trimmed is JavaScript's, the text passes through the te
     assert.equal(emails.input, "emailBodies");
     // That input is the read's output. The read's last check runs right before the test email, which is reached only on
     // its ok branch (the read is generic steps since cinatra-ai/cinatra#5107), and the send is reached only on the ok
-    // branch of the question about the test email (cinatra-ai/cinatra#4860).
+    // branch of the check of the test send (cinatra-ai/cinatra#4860).
     assert.equal(sourceOf("send", emails.input), "resolve_send.emailBodies");
     const into = (id) => (oas.control_flow_connections ?? []).filter((e) => refOf(e.to_node) === id).map((e) => [refOf(e.from_node), e.from_branch]);
     assert.deepEqual(into("test_address_gate"), [["resolve_send_branch", "ok"]], "a run reaches the test email other than through the read's ok branch");
-    assert.deepEqual(into("send"), [["test_confirm_branch", "ok"]], "a run reaches the send other than through the confirmed test email");
+    assert.deepEqual(into("send"), [["test_sent_branch", "ok"]], "a run reaches the send other than through the test email recorded as handed over");
   });
 
   // What the host reads from the released decision (cinatra#4860). The publish gate
@@ -1334,11 +1334,12 @@ test("G5 the white space trimmed is JavaScript's, the text passes through the te
       recipients: answer.recipients,
       emailBodies: answer.emailBodies,
       callToAction: answer.callToAction,
+      testAddress: "me@example.com",
     };
     return { answer, values };
   }
 
-  test("the send step surfaces every input once: the four values the card shows, and each Recipients line names its email's artifact id", async () => {
+  test("the send step surfaces every input once: the four values the card shows and the call to action, and each Recipients line names its email's artifact id", async () => {
     const { values } = await surfacedValues([withContact(POSITIONAL[2], "c-2"), withContact(POSITIONAL[0], "c-1")]);
     assert.deepEqual(Object.keys(values).sort(), (refs.send.inputs ?? []).map((entry) => entry.title).sort(), "a surfaced value is not an input of the send step, or the reverse");
     assert.deepEqual(values.recipients.map((r) => r.artifactId), values.emailBodies.map((b) => b.artifactId));
@@ -1369,7 +1370,7 @@ test("G5 the white space trimmed is JavaScript's, the text passes through the te
   test("the model's text prints none of the card's values but the two ids of each email", () => {
     const user = refs.send.data.user.replace(/\{#[\s\S]*?#\}/g, "");
     const printed = [...user.matchAll(/\{\{\s*([\s\S]*?)\s*\}\}/g)].map((m) => m[1]);
-    for (const name of ["recipients", "callToAction", "senderEmail", "recipientEmail", "subject", "contactId"]) {
+    for (const name of ["recipients", "callToAction", "senderEmail", "testAddress", "recipientEmail", "subject", "contactId"]) {
       for (const expression of printed) assert.ok(!expression.includes(name), `the text prints ${name}`);
     }
   });

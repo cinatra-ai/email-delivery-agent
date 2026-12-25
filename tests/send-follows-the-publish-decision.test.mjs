@@ -103,13 +103,11 @@ const CHECKS = Object.freeze([
 const TEST_STEPS = Object.freeze([
   "test_address_gate", "test_address_wrap", "test_address_check", "test_address_branch", "test_address_refuse", "test_address_refused",
   "test_send", "test_items_used", "test_sent_wrap", "test_sent_check", "test_sent_branch", "test_sent_refuse", "test_sent_refused",
-  "test_confirm_gate", "test_confirm_wrap", "test_confirm_check", "test_confirm_branch", "test_confirm_refuse", "test_confirm_refused",
 ]);
-/** The test email's three checks, each with the step its ok branch goes on to. */
+/** The test email's two checks, each with the step its ok branch goes on to. */
 const TEST_CHECKS = Object.freeze([
   ["test_address", "test_send"],
-  ["test_sent", "test_confirm_gate"],
-  ["test_confirm", "send"],
+  ["test_sent", "send"],
 ]);
 
 const refOf = (r) => r?.$component_ref;
@@ -233,16 +231,15 @@ test("the flow names no screen of its own for the send or for the sender choice 
 });
 
 /** The steps that wait for a person, in the order the flow lists them. */
-const PAUSES = ["sender_gate", "test_address_gate", "test_confirm_gate"];
+const PAUSES = ["sender_gate", "test_address_gate"];
 
-test("the flow draws no confirmation of the send of its own; its three pauses are the sender choice, the test address and the question about the test email, all input steps (red: another step that waits for a person, a root screen, an approval on a sending step, or a gate renderer)", () => {
+test("the flow draws no confirmation of the send of its own; its two pauses are the sender choice and the test address, both input steps (red: another step that waits for a person, a root screen, an approval on a sending step, or a gate renderer)", () => {
   assert.deepEqual(
     Object.entries(steps).filter(([, c]) => c.component_type === "InputMessageNode").map(([id]) => id),
     PAUSES,
     "another step of the flow waits for a person",
   );
   assert.equal(steps.sender_gate.metadata.cinatra.choice.rowsFrom, "senders", "the sender pause is no choice");
-  assert.equal(steps.test_confirm_gate.metadata.cinatra.choice.rowsFrom, "testAnswers", "the question about the test email is no choice");
   assert.equal(Object.hasOwn(oas.metadata?.cinatra ?? {}, "hitlScreens"), false, "the flow lists a screen of its own");
   for (const id of [TEST_SEND, SEND]) assert.equal(steps[id].metadata.cinatra.requiresApproval, false, id);
   assert.deepEqual(holders(oas, "gateRenderer"), [], "a component names a gate renderer");
@@ -262,7 +259,7 @@ test("the send step declares no confirmations list of its own, as the fleet's pu
 });
 
 // What the model of the send step is given. The application copies every input of a publishing step into the publish
-// decision, so the step takes the four values the card shows. The model reads only the step's `user` text, and that
+// decision, so the step takes the four values the card shows and the call to action. The model reads only the step's `user` text, and that
 // text prints two members of each entry of emailBodies and nothing else; the other inputs are named once in a block
 // that prints nothing, so the flow service counts them as inputs of the step.
 const dataEdgesInto = (step, input) =>
@@ -272,6 +269,7 @@ const SEND_INPUTS = {
   recipients: "resolve_send.recipients",
   emailBodies: "resolve_send.emailBodies",
   callToAction: "resolve_send.callToAction",
+  testAddress: "test_sent_check.testAddress",
 };
 /** What the user text prints, comments and blocks that print nothing left out. */
 const printed = (text) => [...text.replace(/\{#[\s\S]*?#\}/g, "").matchAll(/\{\{\s*([\s\S]*?)\s*\}\}/g)].map((m) => m[1]);
@@ -288,7 +286,7 @@ test("the send step is a model step on the model bridge whose model is given onl
   assert.deepEqual(printed(send.data.user), ["b['artifactId'] | tojson", "b['representationRevisionId'] | tojson"]);
   assert.match(send.data.user, /\{% for b in emailBodies %\}/);
   // Each of the other inputs is named only in the block that prints nothing.
-  const silent = send.data.user.match(/\{% if senderEmail is defined and recipients is defined and callToAction is defined %\}\{% endif %\}/g);
+  const silent = send.data.user.match(/\{% if senderEmail is defined and recipients is defined and callToAction is defined and testAddress is defined %\}\{% endif %\}/g);
   assert.equal(silent?.length, 1);
   assert.equal(printed(send.data.system).length, 0, "the system text prints a value");
   // The entries carry no body: the read step hands the ids, the contact, the address and the subject, never a text.
@@ -357,7 +355,7 @@ test("the step after the test send asks the host about the test send's own decis
 });
 
 test("the send step is reached only along start, sender check, filing, read, test email (red: an edge into the send, the test email, the read or the filing from any other step)", () => {
-  assert.deepEqual(into(SEND).map((e) => [e.from, e.branch]), [["test_confirm_branch", "ok"]], "the send has another way in than the confirmed test email");
+  assert.deepEqual(into(SEND).map((e) => [e.from, e.branch]), [["test_sent_branch", "ok"]], "the send has another way in than the test email recorded as handed over");
   assert.deepEqual(into(TEST_SEND).map((e) => [e.from, e.branch]), [["test_address_branch", "ok"]], "the test send has another way in than the address check's ok branch");
   assert.deepEqual(into(TEST_STEPS[0]).map((e) => [e.from, e.branch]), [[`${READ}_branch`, "ok"]], "the test email has another way in than the read's ok branch");
   assert.deepEqual(into(READ_FIRST).map((e) => [e.from, e.branch]).sort(), [[FILING, undefined], [`${FILE_CHECK}_branch`, "none"]].sort(), "the read before the send has another way in");
@@ -391,7 +389,7 @@ const SENDER_BRANCHES = {
   sender_branch: [["default", "sender_refuse"], ["ok", FILE_STEPS[0]]],
 };
 
-test("only the sender's three branches, the filing's two checks, the read's four and the test email's three branch: on ok to the next step, otherwise to a run_refuse; every other step has one way out (red: a second edge out of a step, another branching step, or a check whose refusal goes on)", () => {
+test("only the sender's three branches, the filing's two checks, the read's four and the test email's two branch: on ok to the next step, otherwise to a run_refuse; every other step has one way out (red: a second edge out of a step, another branching step, or a check whose refusal goes on)", () => {
   const branching = Object.entries(steps).filter(([, c]) => c.component_type === "BranchingNode").map(([id]) => id);
   assert.deepEqual(branching.sort(), [...Object.keys(SENDER_BRANCHES), ...[...FILE_CHECKS, ...CHECKS, ...TEST_CHECKS].map(([check]) => `${check}_branch`)].sort());
   for (const [id, ways] of Object.entries(SENDER_BRANCHES)) {
