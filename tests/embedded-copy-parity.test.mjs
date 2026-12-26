@@ -192,9 +192,11 @@ const DIFFERENCES = [
     },
   },
   {
-    name: "omit-step delivery_summary",
-    why: "The closing sentence of this flow; the outreach ends once, in its own campaign summary.",
-    apply: omitStep("delivery_summary"),
+    name: "omit-steps delivery results",
+    why: "Reporting and updating recipient records require the released send, which runs outside the prepare copy.",
+    apply(flow) {
+      for (const step of ["delivery_wrap", "delivery_results", "delivery_summary", "delivery_branch", "save_results"]) omitStep(step)(flow);
+    },
   },
   {
     name: "omit-steps test email",

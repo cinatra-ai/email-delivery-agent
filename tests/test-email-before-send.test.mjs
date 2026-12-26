@@ -102,9 +102,9 @@ const SENTENCE = {
   badAddress: "The test address is not one email address, so nothing is sent.",
   aRecipient: "The test address is the address of a recipient of these emails, so nothing is sent. Use an address that is not on the list.",
   noEmail: "The approved emails of this run could not be checked, so nothing is sent.",
-  notHanded: "The test email was not handed to the mail connector, so nothing is sent to the list.",
+  unknown: "Test email: result not known. Nothing was sent to the list.",
 };
-const record = (used) => ({ decisionUsedWhole: false, items: [{ artifactId: "a-1", representationRevisionId: "r-1", used }] });
+const record = (used) => ({ decisionUsedWhole: false, items: [{ artifactId: "a-1", representationRevisionId: "r-1", used, ...(used ? { outcome: "ok" } : {}) }] });
 
 const TEMPLATE_SLOT = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*tojson\s*\|\s*replace\('\`',\s*'\\\\u0060'\)\s*\}\}/g;
 
@@ -192,7 +192,7 @@ function run({ address, items = record(true), recipients = RECIPIENTS, bodies = 
   return assert.fail("the run reaches neither the send nor a refusal");
 }
 
-test("a good address and a test email handed over: the test card comes first, then the send card with every email and the test address", () => {
+test("a good address and an ok test result: the test card comes first, then the send card with every email and the test address", () => {
   const r = run({ address: "  me@example.test " });
   assert.equal(r.at, "send");
   assert.deepEqual(r.cards, ["test_send", "send"]);
@@ -268,10 +268,26 @@ test("a test email that did not arrive or is not right is answered on the send c
   assert.deepEqual([r.at, r.declined, r.cards, r.sent], ["send", true, ["test_send", "send"], ["test_send"]]);
 });
 
-test("a test email the host did not record as handed over ends the run before the send card", () => {
+test("an unused or failed test stops before the send card with the exact reason", () => {
+  const failed = (error) => ({ ...record(true).items[0], outcome: "error", error });
+  for (const [item, sentence] of [
+    [record(false).items[0], "Test email not tried. Nothing was sent to the list."],
+    [failed("Mailbox full"), "Test email failed: Mailbox full. Nothing was sent to the list."],
+    [failed("Rejected."), "Test email failed: Rejected. Nothing was sent to the list."],
+    [failed(), "Test email failed: No reason given. Nothing was sent to the list."],
+  ]) {
+    const r = run({ address: "me@example.test", items: { decisionUsedWhole: false, items: [item] } });
+    assert.deepEqual([r.at, r.refused, r.cards], ["test_sent_refuse", sentence, ["test_send"]]);
+  }
+});
+
+test("unknown, missing, whole or mismatched test results never open the send card", () => {
   const one = record(true).items[0];
   for (const items of [
-    record(false),
+    { decisionUsedWhole: false, items: [{ ...one, outcome: "unknown" }] },
+    { decisionUsedWhole: false, items: [{ ...one, outcome: undefined }] },
+    { decisionUsedWhole: true, items: [one] },
+    { decisionUsedWhole: false, items: [{ ...one, artifactId: "other", outcome: "error" }] },
     { decisionUsedWhole: true, items: record(false).items },
     { decisionUsedWhole: false, items: [] },
     { decisionUsedWhole: false, items: [{ ...one, used: "true" }] },
@@ -283,7 +299,7 @@ test("a test email the host did not record as handed over ends the run before th
     { decisionUsedWhole: false, items: null },
   ]) {
     const r = run({ address: "me@example.test", items });
-    assert.deepEqual([r.at, r.refused, r.cards], ["test_sent_refuse", SENTENCE.notHanded, ["test_send"]], JSON.stringify(items));
+    assert.deepEqual([r.at, r.refused, r.cards], ["test_sent_refuse", SENTENCE.unknown, ["test_send"]], JSON.stringify(items));
   }
 });
 
