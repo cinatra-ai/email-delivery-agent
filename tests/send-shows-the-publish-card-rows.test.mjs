@@ -14,8 +14,8 @@
 //     (an artifacts row over emailBodies);
 //   - Test email sent to (look at it before you allow the send): the
 //     address the test email of this run went to (a text row over testAddress),
-//     as the check of the test send hands it on: only when the host recorded that
-//     email as handed over (cinatra-ai/cinatra#4860).
+//     as the check of the test send hands it on: only when the host recorded an
+//     ok outcome for that email (cinatra-ai/cinatra#4860).
 // A card holds four rows at most. The call to action has no row of its own: the
 // read step hands it on only when every mailed body carries it, so it stands in
 // each email the Emails row shows.

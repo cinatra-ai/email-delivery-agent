@@ -21,11 +21,9 @@
 //      the address of the test email, and the question whether that email arrived
 //      and is right.
 //   2. The send step is reached only along the one path start, sender check,
-//      filing, read, test email, send, and only on the ok branch of the question
-//      about the test email; the read's four checks and the test email's three are
-//      the only steps after the filing that branch, each to its next step on ok
-//      and otherwise to a run_refuse that ends the run (cinatra-ai/cinatra#5107);
-//      after the send the host read and then the closing statement run. The
+//      filing, read, test email, send. Only an ok test result opens the send card.
+//      After the send, the host read supplies the report and the flow saves
+//      updated recipient records only if the filing produced any. The
 //      two sends are the flow's model steps: every other step is a model-free
 //      passthrough call, template, jq check, branch or input step, so a run
 //      reaches each publish card without handing a record of the campaign to a
@@ -173,7 +171,7 @@ test("the flow is one flat graph whose steps are the ones this suite names", () 
     [],
     "the flow nests a flow, which this suite does not read",
   );
-  assert.deepEqual([...nodeIds].sort(), ["delivery_summary", "end", ...SENDER_STEPS, ...FILE_STEPS, ...READ_STEPS, ...TEST_STEPS, SEND, USED, "start"].sort());
+  assert.deepEqual([...nodeIds].sort(), ["delivery_wrap", "delivery_results", SUMMARY, "delivery_branch", "save_results", "end", ...SENDER_STEPS, ...FILE_STEPS, ...READ_STEPS, ...TEST_STEPS, SEND, USED, "start"].sort());
   assert.equal(steps[FILING].component_type, "ApiNode");
   assert.equal(steps[READ].component_type, "PluginExtractNode");
   for (const id of READ_CALLS) assert.match(steps[id].url, /\/api\/agents\/passthrough$/, id);
@@ -343,7 +341,11 @@ test("the step after the send calls the host's run_decision_items_used with the 
   assert.deepEqual(dataEdgesInto(USED, "agent_run_id").map((e) => `${refOf(e.source_node)}.${e.source_output}`), ["start.agent_run_id"]);
   assert.deepEqual(used.inputs.map((i) => i.title), ["agent_run_id"]);
   assert.deepEqual(used.outputs.map((o) => [o.title, o.type]), [["decisionUsedWhole", "boolean"], ["items", "array"]]);
-  assert.deepEqual(Object.keys(used.outputs[1].json_schema.items.properties), ["artifactId", "representationRevisionId", "used", "usedAt"]);
+  const item = used.outputs[1].json_schema.items;
+  assert.deepEqual(item.required, ["artifactId", "representationRevisionId", "used"]);
+  assert.deepEqual(item.properties.outcome.enum, ["ok", "error", "unknown"]);
+  assert.equal(item.properties.error.type, "string");
+  assert.deepEqual(Object.keys(item.properties), ["artifactId", "representationRevisionId", "used", "usedAt", "outcome", "error"]);
 });
 
 test("the step after the test send asks the host about the test send's own decision, fixed (red: the send step's id, another tool, a templated id)", () => {
@@ -355,7 +357,7 @@ test("the step after the test send asks the host about the test send's own decis
 });
 
 test("the send step is reached only along start, sender check, filing, read, test email (red: an edge into the send, the test email, the read or the filing from any other step)", () => {
-  assert.deepEqual(into(SEND).map((e) => [e.from, e.branch]), [["test_sent_branch", "ok"]], "the send has another way in than the test email recorded as handed over");
+  assert.deepEqual(into(SEND).map((e) => [e.from, e.branch]), [["test_sent_branch", "ok"]], "the send has another way in than the successful test email");
   assert.deepEqual(into(TEST_SEND).map((e) => [e.from, e.branch]), [["test_address_branch", "ok"]], "the test send has another way in than the address check's ok branch");
   assert.deepEqual(into(TEST_STEPS[0]).map((e) => [e.from, e.branch]), [[`${READ}_branch`, "ok"]], "the test email has another way in than the read's ok branch");
   assert.deepEqual(into(READ_FIRST).map((e) => [e.from, e.branch]).sort(), [[FILING, undefined], [`${FILE_CHECK}_branch`, "none"]].sort(), "the read before the send has another way in");
@@ -389,9 +391,9 @@ const SENDER_BRANCHES = {
   sender_branch: [["default", "sender_refuse"], ["ok", FILE_STEPS[0]]],
 };
 
-test("only the sender's three branches, the filing's two checks, the read's four and the test email's two branch: on ok to the next step, otherwise to a run_refuse; every other step has one way out (red: a second edge out of a step, another branching step, or a check whose refusal goes on)", () => {
+test("only the sender, filing, read, test and recipient update checks can branch", () => {
   const branching = Object.entries(steps).filter(([, c]) => c.component_type === "BranchingNode").map(([id]) => id);
-  assert.deepEqual(branching.sort(), [...Object.keys(SENDER_BRANCHES), ...[...FILE_CHECKS, ...CHECKS, ...TEST_CHECKS].map(([check]) => `${check}_branch`)].sort());
+  assert.deepEqual(branching.sort(), ["delivery_branch", ...Object.keys(SENDER_BRANCHES), ...[...FILE_CHECKS, ...CHECKS, ...TEST_CHECKS].map(([check]) => `${check}_branch`)].sort());
   for (const [id, ways] of Object.entries(SENDER_BRANCHES)) {
     assert.deepEqual(outOf(id).map((e) => [e.branch, e.to]).sort(), ways, id);
   }
@@ -427,8 +429,15 @@ test("only the sender's three branches, the filing's two checks, the read's four
 
 test("after the send the run reads the host's record and ends through the closing statement (red: an edge from the send to anything else)", () => {
   assert.deepEqual(outOf(SEND).map((e) => e.to), [USED]);
-  assert.deepEqual(outOf(USED).map((e) => e.to), [SUMMARY]);
-  assert.deepEqual(outOf(SUMMARY).map((e) => e.to), ["end"]);
+  assert.deepEqual(outOf(USED).map((e) => e.to), ["delivery_wrap"]);
+  assert.deepEqual(outOf("delivery_wrap").map((e) => e.to), ["delivery_results"]);
+  assert.deepEqual(outOf("delivery_results").map((e) => e.to), [SUMMARY]);
+  assert.deepEqual(outOf(SUMMARY).map((e) => e.to), ["delivery_branch"]);
+  assert.deepEqual(outOf("delivery_branch").map((e) => [e.branch, e.to]).sort(), [["default", "end"], ["ok", "save_results"]]);
+  assert.deepEqual(steps.save_results.data, steps[FILING].data);
+  assert.equal(steps.save_results.url, steps[FILING].url);
+  assert.deepEqual(dataEdgesInto("save_results", "agent_run_id").map((e) => `${refOf(e.source_node)}.${e.source_output}`), ["start.agent_run_id"]);
+  assert.deepEqual(outOf("save_results").map((e) => e.to), ["end"]);
 });
 
 // -- the tool names a step's call data carries ------------------------------
@@ -471,6 +480,7 @@ const OTHER_STEP_NAMES = {
   read_file_list: ["objects_read"],
   file_list_refuse: ["run_refuse"],
   [FILING]: ["objects_save_many"],
+  save_results: ["objects_save_many"],
   read_send_list: ["objects_read"],
   read_send_bundle: ["objects_read"],
   read_send_bodies: ["artifact_content_read"],

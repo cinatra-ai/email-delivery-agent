@@ -172,8 +172,8 @@ function fill(value, inputs) {
     };
     return value
       .replace(/\{#[\s\S]*?#\}/g, "")
-      .replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*tojson\s*\}\}/g, (_, name) => jinjaToJson(has(name)))
-      .replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g, (_, name) => String(has(name)));
+      .replace(/\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*(\|\s*tojson)?\s*\}\}/g,
+        (_, name, json) => json ? jinjaToJson(has(name)) : String(has(name)));
   }
   if (Array.isArray(value)) return value.map((v) => fill(v, inputs));
   if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fill(v, inputs)]));
@@ -184,7 +184,7 @@ function fill(value, inputs) {
  * Runs the steps from `from` until one of `stops` (not run) or a run_refuse.
  * `given` holds the values of steps outside the traced stretch ("step.output").
  */
-async function trace(host, from, stops, given = {}) {
+async function trace(host, from, stops, given = {}, showMessage) {
   const produced = new Map(Object.entries(given));
   const visited = [];
   const inputsOf = (id) => {
@@ -214,12 +214,14 @@ async function trace(host, from, stops, given = {}) {
     if (stops.includes(id)) return { stop: id, produced, visited };
     visited.push(id);
     const node = refs[id];
-    if (node.component_type === "OutputMessageNode") throw new Error(`${id}: a closing message was reached`);
     const inputs = inputsOf(id);
     const set = (outputs) => {
       for (const [k, v] of Object.entries(outputs)) produced.set(`${id}.${k}`, v);
     };
-    if (node.component_type === "PluginTemplateNode") {
+    if (node.component_type === "OutputMessageNode" && showMessage) {
+      showMessage(fill(node.message, inputs));
+      id = next(id);
+    } else if (node.component_type === "PluginTemplateNode") {
       set({ output: renderTemplate(node, inputs) });
       id = next(id);
     } else if (node.component_type === "PluginExtractNode") {
@@ -1319,7 +1321,7 @@ test("G5 the white space trimmed is JavaScript's, the text passes through the te
     assert.equal(sourceOf("send", emails.input), "resolve_send.emailBodies");
     const into = (id) => (oas.control_flow_connections ?? []).filter((e) => refOf(e.to_node) === id).map((e) => [refOf(e.from_node), e.from_branch]);
     assert.deepEqual(into("test_address_gate"), [["resolve_send_branch", "ok"]], "a run reaches the test email other than through the read's ok branch");
-    assert.deepEqual(into("send"), [["test_sent_branch", "ok"]], "a run reaches the send other than through the test email recorded as handed over");
+    assert.deepEqual(into("send"), [["test_sent_branch", "ok"]], "a run reaches the send other than through the successful test email");
   });
 
   // What the host reads from the released decision (cinatra#4860). The publish gate
@@ -1746,3 +1748,86 @@ test("G5 the white space trimmed is JavaScript's, the text passes through the te
     assert.deepEqual(read, filing);
   });
 }
+
+async function finishSend(rows, emails, decisionUsedWhole = false) {
+  const records = extract(refs.file_list, JSON.stringify({
+    type: "@cinatra-ai/campaigns:recipients", campaignId: "campaign", data: { confirmedRecipients: rows },
+  })).items;
+  const items = emails.map(({ result }, i) => ({
+    artifactId: `a${i}`, representationRevisionId: `r${i}`, used: true, ...result,
+  }));
+  const bodies = emails.map(({ email, contactId }, i) => ({
+    artifactId: items[i].artifactId, representationRevisionId: items[i].representationRevisionId,
+    contactId, recipientEmail: email, subject: "Hello",
+  }));
+  const recipients = bodies.map(({ artifactId, recipientEmail }) => ({ artifactId, email: recipientEmail }));
+  const messages = [];
+  const saves = [];
+  const host = async (tool, input) => {
+    if (tool === "run_decision_items_used") {
+      assert.deepEqual(input, { stepId: "send" });
+      return { items, decisionUsedWhole };
+    }
+    assert.equal(tool, "objects_save_many");
+    assert.equal(messages.length, 1, "the report must already be visible when the save starts");
+    saves.push(input);
+    return {};
+  };
+  await trace(host, "read_items_used", ["end"], {
+    "start.agent_run_id": "run-under-test",
+    "file_list.items": records,
+    "resolve_send.emailBodies": bodies.reverse(),
+    "resolve_send.recipients": recipients.reverse(),
+  }, (message) => messages.push(message));
+  assert.equal(messages.length, 1);
+  assert.equal(saves.length, records.length ? 1 : 0);
+  if (saves.length) assert.equal(saves[0].type, RECIPIENT_TYPE);
+  return { message: messages[0], records, saved: saves.length ? JSON.parse(saves[0].items) : [] };
+}
+
+test("mixed results count approved emails, show literal reasons and update the original records", async () => {
+  const error = "Rejected {{ items }} {% if true %} ```";
+  const { message, records, saved } = await finishSend([
+    { contactId: "a" }, { email: "Ben@example.org" }, { contactId: "c", email: "old@example.org" },
+    { contactId: "d" }, { contactId: "e" }, { email: "ben@example.org" },
+  ], [
+    { contactId: "a", email: "a@example.org", result: { outcome: "ok" } },
+    { contactId: "b", email: "Ben@EXAMPLE.org", result: { outcome: "error", error } },
+    { contactId: "c", email: "c@example.org", result: { outcome: "error" } },
+    { contactId: "d", email: "d@example.org", result: { used: false } },
+    { contactId: "e", email: "e@example.org", result: { outcome: "unknown" } },
+  ]);
+  assert.equal(message, [
+    "Sent: 1", "Failed: 2", `Ben@EXAMPLE.org: ${error}`, "c@example.org: No reason given.",
+    "Not tried: 1", "Result not known: 1",
+  ].join("\n"));
+  assert.deepEqual(saved, ["sent", "failed", "failed", "not_tried", "unknown", "not_tried"].map((sendStatus, i) => ({
+    ...records[i], sendStatus, ...(i === 1 ? { sendFailureReason: error } : {}),
+  })));
+});
+
+test("whole decision preserves explicit outcomes and leaves every other result unknown", async () => {
+  const { message, saved } = await finishSend([{ contactId: "d" }], [
+    { contactId: "a", email: "a@example.org", result: { outcome: "ok" } },
+    { contactId: "b", email: "b@example.org", result: { outcome: "error" } },
+    { contactId: "d", email: "d@example.org", result: { used: false } },
+  ], true);
+  assert.equal(message, "Sent: 1\nFailed: 1\nb@example.org: No reason given.\nResult not known: 1");
+  assert.equal(saved[0].sendStatus, "unknown");
+});
+
+test("the worst result for a shared address wins, including a used email with no outcome", async () => {
+  const email = "shared@example.org";
+  const results = [{ outcome: "ok" }, { used: false }, { outcome: "error" }, { outcome: "error", error: "Blocked" }, {}];
+  for (const [i, sendStatus] of ["sent", "not_tried", "failed", "failed", "unknown"].entries()) {
+    const { records, saved } = await finishSend([{ email }], results.slice(0, i + 1).map((result, j) => ({
+      contactId: `c${j}`, email, result,
+    })));
+    assert.deepEqual(saved, [{ ...records[0], sendStatus, ...(i === 3 ? { sendFailureReason: "Blocked" } : {}) }]);
+  }
+});
+
+test("no filed records skips the save and still shows the statement", async () => {
+  const { message } = await finishSend([], [{ contactId: "a", email: "a@example.org", result: {} }]);
+  assert.equal(message, "Sent: 0\nResult not known: 1");
+});
