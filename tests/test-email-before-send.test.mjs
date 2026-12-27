@@ -65,12 +65,10 @@ test("the steps say which email is the test and where the others are listed", ()
   }
 });
 
-test("the check of the test send leads straight to the send, whose card names the test address and asks to look at the email first", () => {
+test("the check of the test send leads straight to the send, whose card shows what the send mails and no row of the test (red: the test address back on the send card or in the send's inputs)", () => {
   assert.deepEqual(edges.filter((e) => e.to === "send"), [{ from: "test_sent_branch", to: "send", branch: "ok" }]);
-  assert.deepEqual(nodes.send.metadata.cinatra.publishRows.at(-1), { label: "Test email sent to (look at it before you allow the send)", input: "testAddress" });
-  const input = nodes.send.inputs.find((i) => i.title === "testAddress");
-  assert.equal(input.type, "string");
-  assert.equal(Object.hasOwn(input, "default"), false, "the send can start without the address of a sent test email");
+  assert.deepEqual(nodes.send.metadata.cinatra.publishRows.map((row) => row.input), ["senderEmail", "recipients", "emailBodies"]);
+  assert.equal(nodes.send.inputs.some((i) => i.title === "testAddress"), false);
   assert.match(nodes.test_address_gate.metadata.cinatra.description, /if it did not arrive or is not right, choose Do not allow\./);
 });
 
@@ -192,7 +190,7 @@ function run({ address, items = record(true), recipients = RECIPIENTS, bodies = 
   return assert.fail("the run reaches neither the send nor a refusal");
 }
 
-test("a good address and a test email handed over: the test card comes first, then the send card with every email and the test address", () => {
+test("a good address and a test email handed over: the test card comes first, then the send card with every email", () => {
   const r = run({ address: "  me@example.test " });
   assert.equal(r.at, "send");
   assert.deepEqual(r.cards, ["test_send", "send"]);
@@ -202,8 +200,8 @@ test("a good address and a test email handed over: the test card comes first, th
     recipients: [{ artifactId: "a-1", email: "me@example.test", subject: "[Test] First \`subject\`" }],
     emailBodies: [{ artifactId: "a-1", representationRevisionId: "r-1" }],
   });
-  // The send card shows what the read resolved, untouched by the test, and the address the test email went to.
-  assert.deepEqual(r.given.send, { senderEmail: "ops@example.test", recipients: RECIPIENTS, emailBodies: BODIES, callToAction: "Book a call.", testAddress: "me@example.test" });
+  // The send card shows what the read resolved, untouched by the test.
+  assert.deepEqual(r.given.send, { senderEmail: "ops@example.test", recipients: RECIPIENTS, emailBodies: BODIES, callToAction: "Book a call." });
 });
 
 test("a bad address, two addresses or none ends the run before any card", () => {
