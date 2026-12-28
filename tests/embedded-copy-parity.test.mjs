@@ -428,9 +428,7 @@ test("the copy's end hands on what the read step resolved, and the carried send 
   const sendInputs = carried.inputs.map((i) => i.title).sort();
   const fromCopy = resolved;
   const fromParent = ["senderEmail"];
-  // The address the test email went to comes from the test steps the outreach carries beside the send (cinatra-ai/cinatra#4860).
-  const fromTest = ["testAddress"];
-  assert.deepStrictEqual(sendInputs, [...fromCopy, ...fromParent, ...fromTest].sort(), "the carried send takes an input that neither the copy, the outreach nor the test email supplies");
+  assert.deepStrictEqual(sendInputs, [...fromCopy, ...fromParent].sort(), "the carried send takes an input that neither the copy nor the outreach supplies");
 });
 
 test("the steps of the test email take from outside only what the copy hands on, the sender and the run, and lead on only to the send or to a refusal's end", () => {
@@ -443,7 +441,7 @@ test("the steps of the test email take from outside only what the copy hands on,
   const taken = oas.data_flow_connections
     .filter((e) => inside.has(refOf(e.source_node)) && !inside.has(refOf(e.destination_node)))
     .map((e) => `${refOf(e.source_node)}.${e.source_output}>${refOf(e.destination_node)}.${e.destination_input}`);
-  assert.deepEqual(taken, ["test_sent_check.testAddress>send.testAddress"], "a step outside takes another value of the test email than the address the send card shows");
+  assert.deepEqual(taken, [], "a step outside takes a value of the test email");
   const out = oas.control_flow_connections
     .filter((e) => inside.has(refOf(e.from_node)) && !inside.has(refOf(e.to_node)))
     .map((e) => `${refOf(e.from_node)}>${e.from_branch ?? ""}>${refOf(e.to_node)}`);

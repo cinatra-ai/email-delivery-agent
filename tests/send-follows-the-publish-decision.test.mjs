@@ -259,7 +259,7 @@ test("the send step declares no confirmations list of its own, as the fleet's pu
 });
 
 // What the model of the send step is given. The application copies every input of a publishing step into the publish
-// decision, so the step takes the four values the card shows and the call to action. The model reads only the step's `user` text, and that
+// decision, so the step takes the three values the card shows and the call to action. The model reads only the step's `user` text, and that
 // text prints two members of each entry of emailBodies and nothing else; the other inputs are named once in a block
 // that prints nothing, so the flow service counts them as inputs of the step.
 const dataEdgesInto = (step, input) =>
@@ -269,7 +269,6 @@ const SEND_INPUTS = {
   recipients: "resolve_send.recipients",
   emailBodies: "resolve_send.emailBodies",
   callToAction: "resolve_send.callToAction",
-  testAddress: "test_sent_check.testAddress",
 };
 /** What the user text prints, comments and blocks that print nothing left out. */
 const printed = (text) => [...text.replace(/\{#[\s\S]*?#\}/g, "").matchAll(/\{\{\s*([\s\S]*?)\s*\}\}/g)].map((m) => m[1]);
@@ -286,7 +285,7 @@ test("the send step is a model step on the model bridge whose model is given onl
   assert.deepEqual(printed(send.data.user), ["b['artifactId'] | tojson", "b['representationRevisionId'] | tojson"]);
   assert.match(send.data.user, /\{% for b in emailBodies %\}/);
   // Each of the other inputs is named only in the block that prints nothing.
-  const silent = send.data.user.match(/\{% if senderEmail is defined and recipients is defined and callToAction is defined and testAddress is defined %\}\{% endif %\}/g);
+  const silent = send.data.user.match(/\{% if senderEmail is defined and recipients is defined and callToAction is defined %\}\{% endif %\}/g);
   assert.equal(silent?.length, 1);
   assert.equal(printed(send.data.system).length, 0, "the system text prints a value");
   // The entries carry no body: the read step hands the ids, the contact, the address and the subject, never a text.
