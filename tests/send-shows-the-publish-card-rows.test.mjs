@@ -5,17 +5,16 @@
 // front of the send step and shows its publish card; the rows of that card
 // are the ones the send step declares under metadata.cinatra.publishRows, each
 // over one of the step's own inputs. A row holds what a person can judge,
-// never an internal identifier. The send step declares four rows:
+// never an internal identifier. The send step declares three rows:
 //   - From: the sending mailbox (a text row over senderEmail);
 //   - Recipients: the recipients, one line each with name, email, company and
 //     the subject of the email that recipient gets (a list row over
 //     recipients);
 //   - Emails: the approved email bodies, the artifact revisions the run made
-//     (an artifacts row over emailBodies);
-//   - Test email sent to (look at it before you allow the send): the
-//     address the test email of this run went to (a text row over testAddress),
-//     as the check of the test send hands it on: only when the host recorded that
-//     email as handed over (cinatra-ai/cinatra#4860).
+//     (an artifacts row over emailBodies).
+// The test email has no row (cinatra-ai/cinatra#6808): it has its own card
+// earlier in the run, and the send is reached only after the check of the test
+// send.
 // A card holds four rows at most. The call to action has no row of its own: the
 // read step hands it on only when every mailed body carries it, so it stands in
 // each email the Emails row shows.
@@ -56,9 +55,9 @@ const SEND = "send";
 // whose outputs the send takes; send_inputs_wrap takes the run's references, bodies and call to action.
 const READ = "resolve_send";
 const READ_IN = "send_inputs_wrap";
-const ROW_INPUTS = ["senderEmail", "recipients", "emailBodies", "testAddress"];
+const ROW_INPUTS = ["senderEmail", "recipients", "emailBodies"];
 // The card's values the model of the send step is not given (of emailBodies it is given the two ids of each entry).
-const CARD_INPUTS = ["recipients", "callToAction", "senderEmail", "testAddress"];
+const CARD_INPUTS = ["recipients", "callToAction", "senderEmail"];
 
 const EXPECTED_ROWS = [
   { label: "From", input: "senderEmail" },
@@ -74,7 +73,6 @@ const EXPECTED_ROWS = [
     ],
   },
   { kind: "artifacts", label: "Emails", input: "emailBodies" },
-  { label: "Test email sent to (look at it before you allow the send)", input: "testAddress" },
 ];
 
 const refOf = (node) => node?.$component_ref;
@@ -89,23 +87,22 @@ function sourceOf(step, input) {
   return `${refOf(into[0].source_node)}.${into[0].source_output}`;
 }
 
-test("the send step declares the four rows, From, Recipients, Emails and the address of the test email to look at (red: a row added, removed, reordered or relabelled)", () => {
+test("the send step declares the three rows, From, Recipients and Emails (red: a row added, removed, reordered or relabelled)", () => {
   assert.equal(refs[SEND].metadata.cinatra.publishes, true, "the rows sit beside publishes true");
   assert.deepEqual(refs[SEND].metadata.cinatra.publishRows, EXPECTED_ROWS);
 });
 
 // The card shows what the send mails because one value feeds both: each row's
 // input is an input of the send step, fed by one data edge from the sender check
-// (cinatra-ai/cinatra#6461), the read step or the check of the test send, and the host fills each email_send call of the send step
+// (cinatra-ai/cinatra#6461) or the read step, and the host fills each email_send call of the send step
 // from those rows of the released decision. The model of the send step names
 // only the item of each call.
 const ROW_SOURCES = {
   senderEmail: "sender_value.senderEmail",
   recipients: `${READ}.recipients`,
   emailBodies: `${READ}.emailBodies`,
-  testAddress: "test_sent_check.testAddress",
 };
-test("every row is a value the send step takes from the sender check, the read step or the check of the test send (red: a row fed from another step, or a row over no input of the send)", () => {
+test("every row is a value the send step takes from the sender check or the read step (red: a row fed from another step, or a row over no input of the send)", () => {
   const send = refs[SEND];
   assert.equal(send.url, "{{CINATRA_BASE_URL}}/api/llm-bridge", "the card sits on a step that is not the model send step");
   const shown = send.metadata.cinatra.publishRows.map((row) => row.input);
