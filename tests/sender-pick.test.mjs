@@ -69,6 +69,12 @@ const GOOD_ADDRESSES = ["me@example.test", "me.you+test@mail.example.test", "o'n
 const answerOf = (items) => ({ items, total: Array.isArray(items) ? items.length : 0 });
 /** A call of the read that could not run (the passthrough road did not answer, or answered an error). */
 const COULD_NOT_RUN = Symbol("could not run");
+/** The stored answer the host resumes a step with when files were attached to it (cinatra-ai/cinatra#7570). */
+const withFile = (text) =>
+  JSON.stringify({
+    text,
+    attachments: [{ artifactId: "file-1", representationRevisionId: "file-rev-1", digest: "sha256:0", mime: "text/plain", originKind: "upload" }],
+  });
 const picked = (...rows) => JSON.stringify({ selected: rows.map(([id, title]) => ({ id, title })) });
 
 const TEMPLATE_SLOT = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*tojson\s*\|\s*replace\('`',\s*'\\\\u0060'\)\s*\}\}/g;
@@ -203,6 +209,18 @@ test("without a sender, the choice offers the addresses the email connector list
   assert.deepEqual(world.calls, [TOOL]);
   assert.deepEqual(world.shown.sender_gate.senders, ITEMS);
   assert.equal(sender, "team@example.test");
+});
+
+// red-first-pin: a pick sent with an attached file ended the run as no pick (cinatra-ai/cinatra#7570)
+test("a pick sent with an attached file is the same pick, and only an offered one is taken", () => {
+  const { at, sender } = run({ tool: answerOf(ITEMS), choice: withFile(picked([ITEMS[1].id, ITEMS[1].title])) });
+  assert.equal(at, "file_ref_wrap");
+  assert.equal(sender, ITEMS[1].id);
+  const wrong = picked(["evil@attacker.test", "evil@attacker.test"]);
+  const refused = run({ tool: answerOf(ITEMS), choice: withFile(wrong) });
+  const plain = run({ tool: answerOf(ITEMS), choice: wrong });
+  assert.notEqual(refused.at, "file_ref_wrap");
+  assert.deepEqual([refused.at, refused.refused], [plain.at, plain.refused]);
 });
 
 test("a handed-in sender that is not one address ends the run before the filing, and no pick replaces it", () => {

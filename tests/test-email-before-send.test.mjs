@@ -102,6 +102,12 @@ const SENTENCE = {
   noEmail: "The approved emails of this run could not be checked, so nothing is sent.",
   notHanded: "The test email was not handed to the mail connector, so nothing is sent to the list.",
 };
+/** The stored answer the host resumes a step with when files were attached to it (cinatra-ai/cinatra#7570). */
+const withFile = (text) =>
+  JSON.stringify({
+    text,
+    attachments: [{ artifactId: "file-1", representationRevisionId: "file-rev-1", digest: "sha256:0", mime: "text/plain", originKind: "upload" }],
+  });
 const record = (used) => ({ decisionUsedWhole: false, items: [{ artifactId: "a-1", representationRevisionId: "r-1", used }] });
 
 const TEMPLATE_SLOT = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\|\s*tojson\s*\|\s*replace\('\`',\s*'\\\\u0060'\)\s*\}\}/g;
@@ -213,6 +219,22 @@ test("a bad address, two addresses or none ends the run before any card", () => 
   ]) {
     const r = run({ address });
     assert.deepEqual([r.at, r.refused, r.cards], ["test_address_refuse", sentence, []], JSON.stringify(address));
+  }
+});
+
+// red-first-pin: an address sent with an attached file ended the run as no email address (cinatra-ai/cinatra#7570)
+test("an address typed with an attached file is the typed address, and is held to the same check", () => {
+  const good = run({ address: withFile(" me@example.test ") });
+  assert.equal(good.at, "send");
+  assert.deepEqual(good.given.test_send.recipients.map((row) => row.email), ["me@example.test"]);
+  for (const [address, sentence] of [
+    ["not-an-address", SENTENCE.badAddress],
+    ["", SENTENCE.noAddress],
+    ["[Approved by operator]", SENTENCE.noAddress],
+    [RECIPIENTS[0].email, SENTENCE.aRecipient],
+  ]) {
+    const r = run({ address: withFile(address) });
+    assert.deepEqual([r.at, r.refused, r.cards], ["test_address_refuse", sentence, []], address);
   }
 });
 
