@@ -57,7 +57,7 @@ const READ = "resolve_send";
 const READ_IN = "send_inputs_wrap";
 const ROW_INPUTS = ["senderEmail", "recipients", "emailBodies"];
 // The card's values the model of the send step is not given (of emailBodies it is given the two ids of each entry).
-const CARD_INPUTS = ["recipients", "callToAction", "senderEmail"];
+const CARD_INPUTS = ["recipients", "callToAction", "senderEmail", "belongsTo"];
 
 const EXPECTED_ROWS = [
   { label: "From", input: "senderEmail" },
@@ -143,8 +143,8 @@ test("every row is in the form the host's compiler reads", () => {
 });
 
 test("no row shows an internal identifier (red: a row over the campaign, a reference, the digest or the run)", () => {
-  const shown = refs[SEND].metadata.cinatra.publishRows.map((row) => row.input);
-  for (const hidden of ["campaignId", "approvedDraftBundleRef", "confirmedRecipientsRef", "contentDigest", "agent_run_id"]) {
+  const shown = [SEND, "test_send"].flatMap((step) => refs[step].metadata.cinatra.publishRows.map((row) => row.input));
+  for (const hidden of ["belongsTo", "campaignId", "approvedDraftBundleRef", "confirmedRecipientsRef", "contentDigest", "agent_run_id"]) {
     assert.ok(!shown.includes(hidden), `a row shows ${hidden}`);
   }
 });
@@ -268,7 +268,7 @@ test("the test send's card shows From, the one test email with its address and s
     { kind: "list", label: "Test email", input: "recipients", columns: [{ label: "To", field: "email" }, { label: "Subject", field: "subject" }] },
     { kind: "artifacts", label: "Email", input: "emailBodies" },
   ]);
-  assert.deepEqual(titles(refs.test_send.inputs), ["senderEmail", "recipients", "emailBodies"]);
+  assert.deepEqual(titles(refs.test_send.inputs), ["senderEmail", "recipients", "emailBodies", "belongsTo"]);
   assert.equal(sourceOf("test_send", "senderEmail"), sourceOf(SEND, "senderEmail"));
   assert.equal(sourceOf("test_send", "recipients"), "test_address_check.recipients");
   assert.equal(sourceOf("test_send", "emailBodies"), "test_address_check.emailBodies");

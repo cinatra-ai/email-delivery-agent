@@ -269,6 +269,7 @@ const SEND_INPUTS = {
   recipients: "resolve_send.recipients",
   emailBodies: "resolve_send.emailBodies",
   callToAction: "resolve_send.callToAction",
+  belongsTo: "start.campaignId",
 };
 /** What the user text prints, comments and blocks that print nothing left out. */
 const printed = (text) => [...text.replace(/\{#[\s\S]*?#\}/g, "").matchAll(/\{\{\s*([\s\S]*?)\s*\}\}/g)].map((m) => m[1]);
@@ -285,7 +286,7 @@ test("the send step is a model step on the model bridge whose model is given onl
   assert.deepEqual(printed(send.data.user), ["b['artifactId'] | tojson", "b['representationRevisionId'] | tojson"]);
   assert.match(send.data.user, /\{% for b in emailBodies %\}/);
   // Each of the other inputs is named only in the block that prints nothing.
-  const silent = send.data.user.match(/\{% if senderEmail is defined and recipients is defined and callToAction is defined %\}\{% endif %\}/g);
+  const silent = send.data.user.match(/\{% if senderEmail is defined and recipients is defined and callToAction is defined and belongsTo is defined %\}\{% endif %\}/g);
   assert.equal(silent?.length, 1);
   assert.equal(printed(send.data.system).length, 0, "the system text prints a value");
   // The entries carry no body: the read step hands the ids, the contact, the address and the subject, never a text.
@@ -299,7 +300,7 @@ test("the send step is a model step on the model bridge whose model is given onl
 test("the test send is the same model step for the one email of its card: its model is given only the two ids, and its text differs from the send's only by the word test (red: another input printed, another rule in its text)", () => {
   const send = steps[SEND];
   const testSend = steps[TEST_SEND];
-  const inputs = { senderEmail: "sender_value.senderEmail", recipients: "test_address_check.recipients", emailBodies: "test_address_check.emailBodies" };
+  const inputs = { senderEmail: "sender_value.senderEmail", recipients: "test_address_check.recipients", emailBodies: "test_address_check.emailBodies", belongsTo: "start.campaignId" };
   assert.deepEqual(testSend.inputs.map((entry) => entry.title), Object.keys(inputs));
   for (const [input, from] of Object.entries(inputs)) {
     assert.deepEqual(dataEdgesInto(TEST_SEND, input).map((e) => `${refOf(e.source_node)}.${e.source_output}`), [from], input);

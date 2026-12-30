@@ -1334,11 +1334,12 @@ test("G5 the white space trimmed is JavaScript's, the text passes through the te
       recipients: answer.recipients,
       emailBodies: answer.emailBodies,
       callToAction: answer.callToAction,
+      belongsTo: "",
     };
     return { answer, values };
   }
 
-  test("the send step surfaces every input once: the three values the card shows and the call to action, and each Recipients line names its email's artifact id", async () => {
+  test("the send step surfaces every input once: the three values the card shows, the call to action and what the emails belong to, and each Recipients line names its email's artifact id", async () => {
     const { values } = await surfacedValues([withContact(POSITIONAL[2], "c-2"), withContact(POSITIONAL[0], "c-1")]);
     assert.deepEqual(Object.keys(values).sort(), (refs.send.inputs ?? []).map((entry) => entry.title).sort(), "a surfaced value is not an input of the send step, or the reverse");
     assert.deepEqual(values.recipients.map((r) => r.artifactId), values.emailBodies.map((b) => b.artifactId));
@@ -1360,16 +1361,17 @@ test("G5 the white space trimmed is JavaScript's, the text passes through the te
     });
   });
 
-  test("the send step takes no campaign and no reference: the host fills each call from the released decision", () => {
+  test("the send step takes the campaign only as what the emails belong to, and no reference: the host fills each call from the released decision", () => {
     for (const name of ["campaignId", "approvedDraftBundleRef", "confirmedRecipientsRef", "agent_run_id"]) {
       assert.equal(inputOf(refs.send, name), undefined, `the send step takes ${name}`);
     }
+    assert.equal(sourceOf("send", "belongsTo"), "start.campaignId");
   });
 
   test("the model's text prints none of the card's values but the two ids of each email", () => {
     const user = refs.send.data.user.replace(/\{#[\s\S]*?#\}/g, "");
     const printed = [...user.matchAll(/\{\{\s*([\s\S]*?)\s*\}\}/g)].map((m) => m[1]);
-    for (const name of ["recipients", "callToAction", "senderEmail", "recipientEmail", "subject", "contactId"]) {
+    for (const name of ["recipients", "callToAction", "senderEmail", "recipientEmail", "subject", "contactId", "belongsTo"]) {
       for (const expression of printed) assert.ok(!expression.includes(name), `the text prints ${name}`);
     }
   });
