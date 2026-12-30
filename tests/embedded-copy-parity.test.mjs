@@ -427,17 +427,17 @@ test("the copy's end hands on what the read step resolved, and the carried send 
   }
   const sendInputs = carried.inputs.map((i) => i.title).sort();
   const fromCopy = resolved;
-  const fromParent = ["senderEmail"];
+  const fromParent = ["senderEmail", "belongsTo"];
   assert.deepStrictEqual(sendInputs, [...fromCopy, ...fromParent].sort(), "the carried send takes an input that neither the copy nor the outreach supplies");
 });
 
-test("the steps of the test email take from outside only what the copy hands on, the sender and the run, and lead on only to the send or to a refusal's end", () => {
+test("the steps of the test email take from outside only what the copy hands on, the sender, the campaign and the run, and lead on only to the send or to a refusal's end", () => {
   const inside = new Set(TEST_STEPS);
   assert.deepEqual(Object.keys(own).filter((id) => id.startsWith("test_")).sort(), [...TEST_STEPS].sort());
   const from = oas.data_flow_connections
     .filter((e) => inside.has(refOf(e.destination_node)) && !inside.has(refOf(e.source_node)))
     .map((e) => `${refOf(e.source_node)}.${e.source_output}`);
-  assert.deepEqual([...new Set(from)].sort(), ["resolve_send.emailBodies", "resolve_send.recipients", "sender_value.senderEmail", "start.agent_run_id"]);
+  assert.deepEqual([...new Set(from)].sort(), ["resolve_send.emailBodies", "resolve_send.recipients", "sender_value.senderEmail", "start.agent_run_id", "start.campaignId"]);
   const taken = oas.data_flow_connections
     .filter((e) => inside.has(refOf(e.source_node)) && !inside.has(refOf(e.destination_node)))
     .map((e) => `${refOf(e.source_node)}.${e.source_output}>${refOf(e.destination_node)}.${e.destination_input}`);

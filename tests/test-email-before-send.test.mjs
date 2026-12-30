@@ -138,9 +138,9 @@ function extract(step, text) {
  * the person allows each card but the one the case declines, and a decline ends the
  * run in front of the step.
  */
-function run({ address, items = record(true), recipients = RECIPIENTS, bodies = BODIES, decline = null }) {
+function run({ address, items = record(true), recipients = RECIPIENTS, bodies = BODIES, decline = null, campaignId = "campaign-1" }) {
   const values = new Map([
-    ["start.agent_run_id", RUN_ID], ["sender_value.senderEmail", "ops@example.test"],
+    ["start.agent_run_id", RUN_ID], ["start.campaignId", campaignId], ["sender_value.senderEmail", "ops@example.test"],
     ["resolve_send.recipients", recipients], ["resolve_send.emailBodies", bodies], ["resolve_send.callToAction", "Book a call."],
   ]);
   const seen = { cards: [], sent: [], given: {} };
@@ -205,9 +205,26 @@ test("a good address and a test email handed over: the test card comes first, th
     senderEmail: "ops@example.test",
     recipients: [{ artifactId: "a-1", email: "me@example.test", subject: "[Test] First \`subject\`" }],
     emailBodies: [{ artifactId: "a-1", representationRevisionId: "r-1" }],
+    belongsTo: "campaign-1",
   });
   // The send card shows what the read resolved, untouched by the test.
-  assert.deepEqual(r.given.send, { senderEmail: "ops@example.test", recipients: RECIPIENTS, emailBodies: BODIES, callToAction: "Book a call." });
+  assert.deepEqual(r.given.send, { senderEmail: "ops@example.test", recipients: RECIPIENTS, emailBodies: BODIES, callToAction: "Book a call.", belongsTo: "campaign-1" });
+});
+
+// The host reads the step input belongsTo from the released decision and hands it to each email_send call; a blank one it
+// leaves out. So both sends need the run's own campaign, as it was handed in, and a run without one still sends.
+test("the test send and the send both name the run's campaign, and a run without one reaches both with a blank (cinatra-ai/cinatra#6809)", () => {
+  const named = run({ address: "me@example.test", campaignId: " 7b0c-campaign " });
+  const none = run({ address: "me@example.test", campaignId: nodes.start.inputs.find((i) => i.title === "campaignId").default });
+  for (const step of ["test_send", "send"]) {
+    assert.equal(named.given[step].belongsTo, " 7b0c-campaign ", step);
+    assert.equal(none.given[step].belongsTo, "", step);
+    const { belongsTo: a, ...withOne } = named.given[step];
+    const { belongsTo: b, ...without } = none.given[step];
+    assert.deepEqual(without, withOne, step);
+  }
+  assert.deepEqual([named.at, none.at], ["send", "send"]);
+  assert.deepEqual(none.sent, named.sent);
 });
 
 test("a bad address, two addresses or none ends the run before any card", () => {
