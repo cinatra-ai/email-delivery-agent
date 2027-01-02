@@ -1,0 +1,166 @@
+{
+  "start": {
+    "confirmedRecipientsRef": "example-recipient-list",
+    "approvedDraftBundleRef": "example-draft-bundle",
+    "campaignId": "example-campaign",
+    "callToAction": "Book a visit.",
+    "emailBodies": [
+      { "artifactId": "example-email-1", "representationRevisionId": "example-revision-1" },
+      { "artifactId": "example-email-2", "representationRevisionId": "example-revision-2" }
+    ]
+  },
+  "answers": [
+    "{\"selected\": [{\"id\": \"sender@example.com\", \"title\": \"Example Sender\"}]}",
+    "test-inbox@example.com",
+    "Allow.",
+    "Allow."
+  ],
+  "steps": {
+    "sender_list": {
+      "tool": "email_sender_addresses_list",
+      "answer": {
+        "items": [{ "id": "sender@example.com", "title": "Example Sender", "detail": "sender@example.com" }],
+        "total": 1
+      }
+    },
+    "read_file_list": {
+      "tool": "objects_read",
+      "answer": {
+        "objectId": "example-recipient-list",
+        "type": "@cinatra-ai/campaigns:recipients",
+        "data": {
+          "confirmedRecipients": [
+            { "contactId": "example-contact-1", "name": "Ada Example", "email": "ada@example.com", "company": "Example One" },
+            { "contactId": "example-contact-2", "name": "Ben Example", "email": "ben@example.com", "company": "Example Two" }
+          ]
+        }
+      }
+    },
+    "file_recipients": {
+      "tool": "objects_save_many",
+      "answer": { "type": "@cinatra-ai/email:recipient", "saved": [{ "id": "example-record-1" }, { "id": "example-record-2" }] }
+    },
+    "read_send_list": {
+      "tool": "objects_read",
+      "answer": {
+        "objectId": "example-recipient-list",
+        "type": "@cinatra-ai/campaigns:recipients",
+        "data": {
+          "confirmedRecipients": [
+            { "contactId": "example-contact-1", "name": "Ada Example", "email": "ada@example.com", "company": "Example One" },
+            { "contactId": "example-contact-2", "name": "Ben Example", "email": "ben@example.com", "company": "Example Two" }
+          ]
+        }
+      }
+    },
+    "read_send_bundle": {
+      "tool": "objects_read",
+      "answer": {
+        "objectId": "example-draft-bundle",
+        "type": "@cinatra-ai/campaigns:email-draft-bundle",
+        "data": {
+          "drafts": [
+            {
+              "contactId": "example-contact-1",
+              "subject": "Summer opening hours",
+              "body": "Hello Ada,\n\nWe're open from nine. Book a visit."
+            },
+            {
+              "contactId": "example-contact-2",
+              "subject": "Autumn opening hours",
+              "body": "Hello Ben,\n\nWe close at six. Book a visit."
+            }
+          ]
+        }
+      }
+    },
+    "read_send_bodies": {
+      "tool": "artifact_content_read",
+      "answer": {
+        "contents": [
+          {
+            "artifactId": "example-email-1",
+            "representationRevisionId": "example-revision-1",
+            "text": "Hello Ada,\n\nWe're open from nine. Book a visit.",
+            "truncated": false
+          },
+          {
+            "artifactId": "example-email-2",
+            "representationRevisionId": "example-revision-2",
+            "text": "Hello Ben,\n\nWe close at six. Book a visit.",
+            "truncated": false
+          }
+        ]
+      }
+    },
+    "test_send": {
+      "answer": { "answer": "The test email is sent." },
+      "calls": [
+        {
+          "tool": "email_send",
+          "input": {
+            "artifactId": "{{ emailBodies.0.artifactId }}",
+            "representationRevisionId": "{{ emailBodies.0.representationRevisionId }}"
+          }
+        }
+      ]
+    },
+    "test_items_used": {
+      "tool": "run_decision_items_used",
+      "answer": {
+        "decisionUsedWhole": false,
+        "items": [{ "artifactId": "example-email-1", "representationRevisionId": "example-revision-1", "used": true, "outcome": "ok" }]
+      }
+    },
+    "send": {
+      "answer": { "answer": "Both emails are sent." },
+      "calls": [
+        {
+          "tool": "email_send",
+          "input": {
+            "artifactId": "{{ emailBodies.0.artifactId }}",
+            "representationRevisionId": "{{ emailBodies.0.representationRevisionId }}"
+          }
+        },
+        {
+          "tool": "email_send",
+          "input": {
+            "artifactId": "{{ emailBodies.1.artifactId }}",
+            "representationRevisionId": "{{ emailBodies.1.representationRevisionId }}"
+          }
+        }
+      ]
+    },
+    "read_items_used": {
+      "tool": "run_decision_items_used",
+      "answer": {
+        "decisionUsedWhole": false,
+        "items": [
+          { "artifactId": "example-email-1", "representationRevisionId": "example-revision-1", "used": true, "outcome": "ok" },
+          { "artifactId": "example-email-2", "representationRevisionId": "example-revision-2", "used": true, "outcome": "ok" }
+        ]
+      }
+    },
+    "save_results": {
+      "tool": "objects_save_many",
+      "answer": { "type": "@cinatra-ai/email:recipient", "saved": [] }
+    }
+  },
+  "outsideCalls": [
+    {
+      "step": "test_send",
+      "tool": "email_send",
+      "input": { "artifactId": "example-email-1", "representationRevisionId": "example-revision-1" }
+    },
+    {
+      "step": "send",
+      "tool": "email_send",
+      "input": { "artifactId": "example-email-1", "representationRevisionId": "example-revision-1" }
+    },
+    {
+      "step": "send",
+      "tool": "email_send",
+      "input": { "artifactId": "example-email-2", "representationRevisionId": "example-revision-2" }
+    }
+  ]
+}
