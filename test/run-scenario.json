@@ -109,7 +109,7 @@
       "tool": "run_decision_items_used",
       "answer": {
         "decisionUsedWhole": false,
-        "items": [{ "artifactId": "example-email-1", "representationRevisionId": "example-revision-1", "used": true }]
+        "items": [{ "artifactId": "example-email-1", "representationRevisionId": "example-revision-1", "used": true, "outcome": "ok" }]
       }
     },
     "send": {
@@ -136,10 +136,14 @@
       "answer": {
         "decisionUsedWhole": false,
         "items": [
-          { "artifactId": "example-email-1", "representationRevisionId": "example-revision-1", "used": true },
-          { "artifactId": "example-email-2", "representationRevisionId": "example-revision-2", "used": true }
+          { "artifactId": "example-email-1", "representationRevisionId": "example-revision-1", "used": true, "outcome": "ok" },
+          { "artifactId": "example-email-2", "representationRevisionId": "example-revision-2", "used": true, "outcome": "ok" }
         ]
       }
+    },
+    "save_results": {
+      "tool": "objects_save_many",
+      "answer": { "type": "@cinatra-ai/email:recipient", "saved": [] }
     }
   },
   "outsideCalls": [
